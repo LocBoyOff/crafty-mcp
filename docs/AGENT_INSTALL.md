@@ -99,3 +99,8 @@ Functional smoke test through the client: call `crafty_info`, then `server_statu
 - Never commit `~/.crafty-mcp/config.json` or anything containing the key.
 - Default to `--readonly` unless the user explicitly asks for write access.
 - Keep the console denylist intact; do not add exceptions like `stop` casually.
+- **Admin-plane tools** (users, roles, panel config, `server_create`/`server_delete`,
+  auth, `task_run`, …) require BOTH `CRAFTY_MCP_ALLOW_WRITE=1` and `confirm: true`, and
+  their description obligates you to obtain an explicit 'yes' from the user in the
+  conversation BEFORE calling them. Never infer consent from earlier messages, never
+  batch admin calls "while you're at it", and report every admin call you made.

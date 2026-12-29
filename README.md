@@ -129,6 +129,7 @@ Read tools (always available):
 | `tasks_list` | scheduled tasks |
 | `webhook_list` | configured webhooks (event notifications) |
 | `file_download` | fetch a file as base64 (size-capped) |
+| `metrics` | Prometheus gauges: scope `host`/`server`/`panel` — CPU, memory, version info |
 | `crafty_info` | version + policy summary (no secrets) |
 
 Write tools (need `confirm: true` in the call, or `CRAFTY_MCP_ALLOW_WRITE=1`):
@@ -139,7 +140,20 @@ Write tools (need `confirm: true` in the call, or `CRAFTY_MCP_ALLOW_WRITE=1`):
 
 Danger tools (need `CRAFTY_MCP_ALLOW_WRITE=1` **and** `confirm: true`):
 `console_send`, `server_start`, `server_stop`, `server_restart`, `server_kill`,
-`server_backup`, `file_delete` (recursive!), `server_patch` (whitelisted fields only).
+`server_backup`, `server_clone`, `server_update_executable`, `file_delete` (recursive!),
+`server_patch` (whitelisted fields only).
+
+Admin-plane tools (**full spec coverage**, same gates as danger plus one extra rule):
+users (`users_list`, `user_get/create/update/delete`, `user_permissions`, `user_public`,
+`user_pfp`), roles (`roles_list`, `role_get/create/update/delete`, `role_servers`,
+`role_users`), panel config (`panel_config_get/patch`, `panel_customize_get/patch`,
+`announcements_get`, `announcement_dismiss`, `panel_reset_pass`), auth
+(`panel_login` — session token deliberately withheld, `panel_invalidate_tokens`), server
+lifecycle extras (`server_create`, `server_delete`, `task_run`, `server_public`,
+`server_users`). Every admin tool description starts with: obtain an explicit 'yes' from
+the user in chat BEFORE calling. Consent is a conversation rule, not a hidden flag: the
+tools are always visible, the agent must ask first, and the client's own permission
+prompts (if any) add another layer.
 
 ### Guardrail model
 
@@ -156,6 +170,10 @@ Danger tools (need `CRAFTY_MCP_ALLOW_WRITE=1` **and** `confirm: true`):
    must start with `/api/v2/`; CR/LF/`#` injection is rejected.
 7. **Sanitized errors** — categories `auth/config/network/validation/policy/server`,
    no tokens, local paths or stack traces in tool output.
+8. **Admin tier** — panel-wide operations (users, roles, config, server create/delete,
+   auth) are always listed but refuse to run without allow-write AND `confirm: true`;
+   their descriptions obligate the agent to get an explicit human 'yes' in the chat
+   first. Each call appends to the audit log like all mutations.
 
 ## Resources
 

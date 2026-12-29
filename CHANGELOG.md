@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.4.0 — full API coverage (admin plane unlocked)
+
+Complete coverage of the official Crafty API v2 spec (plus the undocumented file manager).
+Transparency-first safety model: nothing is hidden from `tools/list`; power is concentrated
+in gates and audit.
+
+- New `admin` guard tier (~29 tools): users CRUD + permissions/pfp/public, roles CRUD +
+  memberships, panel config/customize get+patch (whitelisted keys), announcements,
+  resetPass, `panel_login` (session token deliberately withheld from output) and
+  `panel_invalidate_tokens`, `server_create` (Java/Bedrock schemas), `server_delete`,
+  `server_public`, `server_users`, `task_run`.
+- New read-tier `metrics` tool: Prometheus text gauges (scope panel/host/server) parsed to
+  `{metric: value}`; transport guard allows exactly `/metrics`, `/metrics/host`,
+  `/metrics/servers/{id}` and nothing else outside /api/v2.
+- All seven lifecycle actions exposed (`clone_server`, `update_executable` added; destructive
+  annotations corrected).
+- Admin calls require allow-write AND confirm=true, and their descriptions obligate agents
+  to obtain an explicit human 'yes' in the conversation before calling; everything lands in
+  the audit log. Read-only mode still hides every mutating tool.
+- api-map.md: coverage matrix rewritten — only redundant `/crafty/check` remains excluded.
+- Suite now 40+ tests (gating, whitelists, prometheus parsing), all offline-green.
+
 ## v0.3.0 — webhook management
 
 - New tools `webhook_list`, `webhook_create`, `webhook_update`, `webhook_delete` covering the

@@ -256,6 +256,56 @@ class ApiUnitTests(unittest.TestCase):
         self.assertIn("final exception", clean)
         self.assertIn("TypeError", clean)
 
+    def test_admin_tools_visible_and_gated(self):
+        mcp, _, _ = make_server()
+        names = {t["name"] for t in mcp.tools_list()["tools"]}
+        self.assertIn("users_list", names)          # admin plane is visible by design
+        self.assertIn("server_delete", names)
+        result = call(mcp, "users_list")            # allow_write=True but no confirm
+        self.assertTrue(result["isError"])
+        self.assertIn("confirm", result["content"][0]["text"])
+        result = call(mcp, "users_list", {"confirm": True})
+        self.assertFalse(result["isError"])
+
+        gated, _, _ = make_server(allow_write=False)
+        result = call(gated, "roles_list", {"confirm": True})
+        self.assertTrue(result["isError"])
+        self.assertIn("admin", result["content"][0]["text"].lower())
+
+        ro, _, _ = make_server(readonly=True)
+        ro_names = {t["name"] for t in ro.tools_list()["tools"]}
+        self.assertNotIn("users_list", ro_names)    # read-only still hides everything mutating
+
+    def test_admin_tool_audited(self):
+        mcp, _, settings = make_server()
+        call(mcp, "user_get", {"user_id": "7", "confirm": True})
+        entries = [json.loads(line) for line in settings.audit_log.read_text(encoding="utf-8").splitlines()]
+        self.assertTrue(any(e["tool"] == "user_get" and e["tier"] == "admin" and e["outcome"] == "ok" for e in entries))
+
+    def test_metrics_parser_and_scope_paths(self):
+        from crafty_mcp.api import Api
+
+        sample = ("# HELP CPU_Usage The CPU usage\n# TYPE CPU_Usage gauge\nCPU_Usage 1.5\n"
+                  'Mem_Usage{server_id="x"} 70.0\nbroken line\n')
+        parsed = Api.parse_prometheus(sample)
+        self.assertEqual(parsed["CPU_Usage"], 1.5)
+        self.assertEqual(parsed["Mem_Usage"], 70.0)
+        self.assertNotIn("broken", str(parsed))
+
+        mcp, fake, _ = make_server()
+        result = call(mcp, "metrics", {"scope": "host"})
+        self.assertFalse(result["isError"])
+        self.assertTrue(any(c[1] == "/metrics/host" for c in fake.calls))
+
+    def test_panel_config_patch_whitelist(self):
+        mcp, fake, _ = make_server()
+        result = call(mcp, "panel_config_patch", {"fields": {"max_log_lines": 5000, "evil": 1}, "confirm": True})
+        self.assertFalse(result["isError"])
+        patches = [c for c in fake.calls if c[0] == "PATCH" and c[1].endswith("/crafty/config")]
+        self.assertEqual(len(patches), 1)
+        self.assertEqual(set(patches[0][2]), {"max_log_lines"})
+        self.assertEqual(result["structuredContent"]["result"]["rejected_fields"], ["evil"])
+
     def test_tasks_list_stub_returns_friendly_error(self):
         from crafty_mcp.api import Api
         from crafty_mcp.errors import ServerError

@@ -15,10 +15,14 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import re
 import ssl
 from urllib.parse import urlsplit
 
 from .errors import AuthError, ConfigError, NetworkError, ServerError, ValidationError, excerpt
+
+METRICS_PATHS_EXACT = {"/metrics", "/metrics/host"}
+METRICS_SERVER_RE = re.compile(r"^/metrics/servers/[0-9A-Fa-f-]{8,64}$")
 
 
 def split_origin(url: str):
@@ -73,8 +77,13 @@ class Transport:
 
     @staticmethod
     def _check_path(path: str) -> None:
+        if path in METRICS_PATHS_EXACT or METRICS_SERVER_RE.match(path):
+            # Prometheus endpoints live outside /api/v2 but are read-only and safe.
+            if any(ch in path for ch in ("\r", "\n", "#")):
+                raise ValidationError("CR, LF and '#' characters are forbidden in API paths")
+            return
         if not path.startswith("/api/v2/"):
-            raise ValidationError("Only /api/v2/ API paths are accepted")
+            raise ValidationError("Only /api/v2/ API paths (and the read-only /metrics endpoints) are accepted")
         if any(ch in path for ch in ("\r", "\n", "#")):
             raise ValidationError("CR, LF and '#' characters are forbidden in API paths")
 

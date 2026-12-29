@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -20,7 +21,8 @@ from .config import Settings
 from .errors import ConfigError, ServerError, ValidationError
 from .transport import Transport
 
-SERVER_ACTIONS = ("start_server", "stop_server", "restart_server", "kill_server", "backup_server")
+SERVER_ACTIONS = ("start_server", "stop_server", "restart_server", "kill_server", "backup_server",
+                  "clone_server", "update_executable")
 
 
 def remote_path(path: str, *, allow_root: bool = False) -> str:
@@ -554,3 +556,275 @@ class Api:
             "warning": "Event notifications for this webhook stop immediately.",
             "response": result,
         }
+
+    # -- metrics (read tier; lives outside /api/v2) -----------------------------------
+
+    ADMIN_MAX_BODY_BYTES = 8192
+
+    @staticmethod
+    def parse_prometheus(text: str) -> dict:
+        """Minimal Prometheus text-format parser: metric_name -> last value.
+        Handles optional {label} blocks like Mem_Usage{server_id="x"} 70.0."""
+        out: dict = {}
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            m = re.match(r"^([A-Za-z_:][\w:]*)(?:\{[^}]*\})?\s+(-?[\d.eE+]+|NaN|[+-]?Inf)$", line)
+            if not m:
+                continue
+            try:
+                out[m.group(1)] = float(m.group(2))
+            except ValueError:
+                continue
+        return out
+
+    def metrics(self, scope: str = "host", server_id: str | None = None) -> dict:
+        if scope not in ("panel", "host", "server"):
+            raise ValidationError("scope must be one of: panel, host, server")
+        path = {"panel": "/metrics", "host": "/metrics/host"}[scope] if scope != "server" \
+            else f"/metrics/servers/{self.server_id(server_id)}"
+        raw = self._transport().request("GET", path)
+        if not isinstance(raw, str):
+            raw = json.dumps(raw, default=str)
+        return {"scope": scope, "metrics": self.parse_prometheus(raw)}
+
+    # -- admin plane (each op additionally requires a human approval id) ---------------
+
+    PANEL_CONFIG_KEYS = (
+        "allow_nsfw_profile_pictures", "big_bucket_repo", "cookie_expire",
+        "crafty_logs_delete_after_days", "delete_default_json", "dir_size_poll_freq_minutes",
+        "disabled_language_files", "enable_otp_skew", "enable_user_self_delete", "history_max_age",
+        "https_port", "language", "max_audit_entries", "max_log_lines", "max_login_attempts",
+        "monitored_mounts", "reset_secrets_on_next_boot", "show_contribute_link", "show_errors",
+        "status_update_frequency_seconds", "stream_size_GB", "superMFA", "virtual_terminal_lines",
+    )
+
+    @staticmethod
+    def _validate_admin_fields(fields, allowed_keys=None, required=(), max_bytes=None):
+        given = fields if isinstance(fields, dict) else {}
+        if not given:
+            raise ValidationError("A non-empty 'fields' object is required")
+        clean = {k: v for k, v in given.items() if allowed_keys is None or k in allowed_keys}
+        rejected = sorted(set(given) - set(clean))
+        for key in required:
+            if key not in clean:
+                raise ValidationError(f"Required field missing: '{key}'")
+        limit = max_bytes or Api.ADMIN_MAX_BODY_BYTES
+        size = len(json.dumps(clean, ensure_ascii=False, default=str).encode("utf-8"))
+        if size > limit:
+            raise ValidationError(f"Request body too large ({size} > {limit} bytes)")
+        return clean, rejected
+
+    @staticmethod
+    def _check_id(value, what: str) -> str:
+        val = str(value).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", val):
+            raise ValidationError(f"{what} looks malformed")
+        return val
+
+    # users
+    def users_list(self) -> dict:
+        result = self._transport().request("GET", "/api/v2/users")
+        return {"users": result.get("data", result) if isinstance(result, dict) else result}
+
+    def user_get(self, user_id) -> dict:
+        uid = self._check_id(user_id, "user_id")
+        result = self._transport().request("GET", f"/api/v2/users/{uid}")
+        return {"user": result.get("data", result) if isinstance(result, dict) else result}
+
+    def user_create(self, fields: dict) -> dict:
+        clean, rejected = self._validate_admin_fields(fields, required=("username",))
+        result = self._transport().request("POST", "/api/v2/users", json_body=clean)
+        out = {"created": clean.get("username"), "response": result}
+        if rejected:
+            out["rejected_fields"] = rejected
+        return out
+
+    def user_update(self, user_id, fields: dict) -> dict:
+        uid = self._check_id(user_id, "user_id")
+        clean, rejected = self._validate_admin_fields(fields)
+        result = self._transport().request("PATCH", f"/api/v2/users/{uid}", json_body=clean)
+        out = {"updated_user_id": uid, "patched": sorted(clean), "response": result}
+        if rejected:
+            out["rejected_fields"] = rejected
+        return out
+
+    def user_delete(self, user_id) -> dict:
+        uid = self._check_id(user_id, "user_id")
+        result = self._transport().request("DELETE", f"/api/v2/users/{uid}")
+        return {"deleted_user_id": uid, "warning": "User access is revoked immediately.", "response": result}
+
+    def user_permissions(self, user_id) -> dict:
+        uid = self._check_id(user_id, "user_id")
+        result = self._transport().request("GET", f"/api/v2/users/{uid}/permissions")
+        return {"permissions": result.get("data", result) if isinstance(result, dict) else result}
+
+    def user_public(self, user_id) -> dict:
+        uid = self._check_id(user_id, "user_id")
+        result = self._transport().request("GET", f"/api/v2/users/{uid}/public")
+        return {"user": result.get("data", result) if isinstance(result, dict) else result}
+
+    def user_pfp(self, user_id) -> dict:
+        uid = self._check_id(user_id, "user_id")
+        result = self._transport().request("GET", f"/api/v2/users/{uid}/pfp")
+        data = result.get("data", result) if isinstance(result, dict) else result
+        return {"user_id": uid, "profile_picture": data}
+
+    # roles
+    def roles_list(self) -> dict:
+        result = self._transport().request("GET", "/api/v2/roles")
+        return {"roles": result.get("data", result) if isinstance(result, dict) else result}
+
+    def role_get(self, role_id) -> dict:
+        rid = self._check_id(role_id, "role_id")
+        result = self._transport().request("GET", f"/api/v2/roles/{rid}")
+        return {"role": result.get("data", result) if isinstance(result, dict) else result}
+
+    def role_create(self, fields: dict) -> dict:
+        allowed = {"name", "server", "manager", "mfa_required", "permissions"}
+        clean, rejected = self._validate_admin_fields(fields, allowed_keys=allowed, required=("name",))
+        result = self._transport().request("POST", "/api/v2/roles", json_body=clean)
+        out = {"created": clean["name"], "response": result}
+        if rejected:
+            out["rejected_fields"] = rejected
+        return out
+
+    def role_update(self, role_id, fields: dict) -> dict:
+        rid = self._check_id(role_id, "role_id")
+        allowed = {"name", "server", "manager", "mfa_required", "permissions"}
+        clean, rejected = self._validate_admin_fields(fields, allowed_keys=allowed)
+        result = self._transport().request("PATCH", f"/api/v2/roles/{rid}", json_body=clean)
+        out = {"updated_role_id": rid, "patched": sorted(clean), "response": result}
+        if rejected:
+            out["rejected_fields"] = rejected
+        return out
+
+    def role_delete(self, role_id) -> dict:
+        rid = self._check_id(role_id, "role_id")
+        result = self._transport().request("DELETE", f"/api/v2/roles/{rid}")
+        return {"deleted_role_id": rid, "warning": "Users attached to this role lose those permissions.",
+                "response": result}
+
+    def role_servers(self, role_id) -> dict:
+        rid = self._check_id(role_id, "role_id")
+        result = self._transport().request("GET", f"/api/v2/roles/{rid}/servers")
+        return {"servers": result.get("data", result) if isinstance(result, dict) else result}
+
+    def role_users(self, role_id) -> dict:
+        rid = self._check_id(role_id, "role_id")
+        result = self._transport().request("GET", f"/api/v2/roles/{rid}/users")
+        return {"users": result.get("data", result) if isinstance(result, dict) else result}
+
+    # panel configuration
+    def panel_config_get(self) -> dict:
+        result = self._transport().request("GET", "/api/v2/crafty/config")
+        return {"config": result.get("data", result) if isinstance(result, dict) else result}
+
+    def panel_config_patch(self, fields: dict) -> dict:
+        clean, rejected = self._validate_admin_fields(fields, allowed_keys=set(self.PANEL_CONFIG_KEYS))
+        if not clean:
+            raise ValidationError(f"No patchable fields; allowed: {list(self.PANEL_CONFIG_KEYS)}")
+        result = self._transport().request("PATCH", "/api/v2/crafty/config", json_body=clean)
+        out = {"patched": sorted(clean), "response": result}
+        if rejected:
+            out["rejected_fields"] = rejected
+        return out
+
+    def panel_customize_get(self) -> dict:
+        result = self._transport().request("GET", "/api/v2/crafty/config/customize")
+        return {"customize": result.get("data", result) if isinstance(result, dict) else result}
+
+    def panel_customize_patch(self, fields: dict) -> dict:
+        clean, rejected = self._validate_admin_fields(fields, allowed_keys={"opacity", "photo"},
+                                                      max_bytes=1024 * 1024)
+        result = self._transport().request("PATCH", "/api/v2/crafty/config/customize", json_body=clean)
+        out = {"patched": sorted(clean), "response": result}
+        if rejected:
+            out["rejected_fields"] = rejected
+        return out
+
+    def announcements_get(self) -> dict:
+        result = self._transport().request("GET", "/api/v2/crafty/announcements")
+        return {"announcements": result.get("data", result) if isinstance(result, dict) else result}
+
+    def announcement_dismiss(self, announcement_id) -> dict:
+        aid = self._check_id(announcement_id, "announcement id")
+        result = self._transport().request("POST", "/api/v2/crafty/announcements", json_body={"id": aid})
+        return {"dismissed": aid, "response": result}
+
+    def panel_reset_pass(self) -> dict:
+        result = self._transport().request("GET", "/api/v2/crafty/resetPass")
+        return {
+            "warning": "Password-reset utility invoked. Semantics depend on the panel build; "
+                       "check the panel UI/state afterwards.",
+            "response": result,
+        }
+
+    # auth plane
+    def auth_login(self, username: str, password: str, totp: str | None = None,
+                   backup_code: str | None = None) -> dict:
+        if not username or not password:
+            raise ValidationError("username and password are required")
+        body = {"username": username, "password": password}
+        if totp:
+            body["totp"] = totp
+        if backup_code:
+            body["backup_code"] = backup_code
+        result = self._transport().request("POST", "/api/v2/auth/login", json_body=body)
+        data = result.get("data", {}) if isinstance(result, dict) else {}
+        # NEVER echo the session token; it would leak into agent transcripts.
+        return {
+            "authenticated": True,
+            "user_id": data.get("user_id"),
+            "page": data.get("page"),
+            "token_withheld": "Session token received but intentionally not shown. "
+                              "Prefer the configured API key for everything.",
+        }
+
+    def auth_invalidate_tokens(self) -> dict:
+        result = self._transport().request("POST", "/api/v2/auth/invalidate_tokens")
+        return {
+            "warning": "Token invalidation requested; this may end other active sessions for the "
+                       "authenticated identity.",
+            "response": result,
+        }
+
+    # server lifecycle extras
+    def server_create(self, fields: dict) -> dict:
+        clean, rejected = self._validate_admin_fields(fields, required=("name",), max_bytes=16384)
+        result = self._transport().request("POST", "/api/v2/servers", json_body=clean)
+        data = result.get("data", {}) if isinstance(result, dict) else {}
+        out = {
+            "new_server_id": data.get("new_server_id"),
+            "new_server_uuid": data.get("new_server_uuid"),
+            "requested_name": clean.get("name"),
+            "response": result,
+        }
+        if rejected:
+            out["rejected_fields"] = rejected
+        return out
+
+    def server_delete(self, server_id_param: str | None = None) -> dict:
+        sid = self.server_id(server_id_param)
+        result = self._transport().request("DELETE", f"/api/v2/servers/{sid}")
+        return {
+            "deleted_server_id": sid,
+            "warning": "The server AND its files/databases are removed from the panel. Irreversible.",
+            "response": result,
+        }
+
+    def server_public(self, server_id: str | None = None) -> dict:
+        result = self._transport().request("GET", self._base(server_id) + "/public")
+        return {"public": result.get("data", result) if isinstance(result, dict) else result}
+
+    def server_users(self, server_id: str | None = None) -> dict:
+        result = self._transport().request("GET", self._base(server_id) + "/users")
+        return {"user_ids": result.get("data", result) if isinstance(result, dict) else result}
+
+    def task_run(self, task_id, cascade: bool = False, server_id: str | None = None) -> dict:
+        tid = self._check_id(task_id, "task_id")
+        result = self._transport().request(
+            "POST", f"{self._base(server_id)}/tasks/{tid}/run", json_body={"cascade": bool(cascade)}
+        )
+        return {"ran_task_id": tid, "cascade": bool(cascade), "response": result}

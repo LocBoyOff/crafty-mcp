@@ -50,7 +50,8 @@ def classify_console(command: str, denylist: list[re.Pattern]) -> str | None:
 
 class Guardrails:
     def __init__(
-        self, settings, readonly: bool | None = None, allow_write: bool | None = None, dry_run: bool | None = None
+        self, settings, readonly: bool | None = None, allow_write: bool | None = None,
+        dry_run: bool | None = None,
     ):
         self.settings = settings
         self.readonly = settings.readonly if readonly is None else readonly
@@ -61,7 +62,9 @@ class Guardrails:
     # -- gating -------------------------------------------------------------------
 
     def filter_tool_names(self, names, tiers: dict) -> list:
-        """Hide mutate tools entirely when read-only mode is on."""
+        """Hide mutate tools in read-only mode. Admin-plane tools stay visible
+        at all times (transparency first); they are gated by allow-write +
+        confirm plus explicit user consent in the conversation."""
         if not self.readonly:
             return list(names)
         return [n for n in names if tiers.get(n) == "read"]
@@ -87,6 +90,17 @@ class Guardrails:
                 )
             if not confirmed:
                 raise PolicyError(f"'{tool}' requires confirm=true.")
+        elif tier == "admin":
+            if not self.allow_write:
+                raise PolicyError(
+                    f"'{tool}' is an admin-plane operation (users/roles/panel config/server lifecycle "
+                    "extremes). Start the server with CRAFTY_MCP_ALLOW_WRITE=1 to enable them."
+                )
+            if not confirmed:
+                raise PolicyError(
+                    f"'{tool}' requires confirm=true AND an explicit 'yes' from the user in the "
+                    "conversation BEFORE the call. Never infer consent."
+                )
 
     def check_console_command(self, command: str) -> None:
         matched = classify_console(command, self.denylist)
