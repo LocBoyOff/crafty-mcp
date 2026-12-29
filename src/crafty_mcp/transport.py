@@ -90,6 +90,20 @@ class Transport:
                 "Verify the new certificate before updating the pin."
             )
 
+    @staticmethod
+    def sanitize_error_body(value):
+        """Render an error body safely.
+
+        Some Crafty builds echo raw Python tracebacks for unhandled exceptions;
+        those contain panel-side filesystem paths. Collapse them to the final
+        exception line so diagnostics stay useful without leaking internals.
+        """
+        if isinstance(value, str) and "Traceback (most recent call last)" in value:
+            lines = [ln.strip() for ln in value.splitlines() if ln.strip()]
+            tail = lines[-1] if lines else "unknown error"
+            return f"panel internal error (final exception): {tail[:200]}"
+        return excerpt(value)
+
     # -- public API ----------------------------------------------------------------
 
     def request(
@@ -147,9 +161,9 @@ class Transport:
         if status in (401, 403):
             raise AuthError(f"The panel rejected the API key or its permissions (HTTP {status}).")
         if status >= 400:
-            raise ServerError(f"Crafty HTTP {status}: {excerpt(parsed)}")
+            raise ServerError(f"Crafty HTTP {status}: {self.sanitize_error_body(parsed)}")
         if isinstance(parsed, dict) and parsed.get("status") == "error":
-            raise ServerError(f"Crafty error: {excerpt(parsed)}")
+            raise ServerError(f"Crafty error: {self.sanitize_error_body(parsed)}")
         return parsed
 
     def download(self, path: str, max_bytes: int) -> bytes:

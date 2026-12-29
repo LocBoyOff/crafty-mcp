@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.1 — upstream task-listing stub handled gracefully
+
+- `tasks_list`: some Crafty builds ship an unimplemented listing handler (`get()` stub with a
+  mismatched signature) that always answers HTTP 500 with a raw Python traceback. The tool now
+  detects this and returns a clear explanation plus a hint (single-task create/patch/delete work;
+  view schedules in the panel UI) instead of dumping the traceback.
+- Transport: error bodies containing Python tracebacks are collapsed to their final exception
+  line — panel-side filesystem paths no longer leak into tool output or logs.
+- Tool description of `tasks_list` documents the limitation up front.
+
 ## v0.2.0 — agent-driven installation
 
 - New `crafty-mcp setup` command built for AI agents: validates the URL/key, pins the TLS

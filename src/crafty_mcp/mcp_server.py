@@ -189,7 +189,9 @@ class CraftyMcp:
         self._register(
             ToolSpec(
                 "tasks_list",
-                "List scheduled tasks (schedules) of a server.",
+                "List scheduled tasks (schedules) of a server. NOTE: some Crafty builds do not "
+                "implement this endpoint (upstream stub -> HTTP 500); single-task create/delete "
+                "still work.",
                 _schema(self._server_props()),
                 READ_ONLY,
                 "read",

@@ -21,9 +21,11 @@ All requests use `Authorization: Bearer <API key>` and return either
 | POST | `/api/v2/servers/{serverID}/stdin` | console command | body is `text/plain`, no leading slash. Equivalent of typing into the server console |
 | GET | `/api/v2/servers/{serverID}/stats` | live stats | `running`, `online`, `version`, CPU/memory fields; includes an icon blob that crafty-mcp strips |
 | GET | `/api/v2/servers/{serverID}/logs` | console log lines | returns `data: [strings]`; the panel UI HTML-escapes them |
-| GET | `/api/v2/servers/{serverID}/tasks` | scheduled tasks | flat JSON list (not documented in the public spec, exists on the panel) |
+| GET | `/api/v2/servers/{serverID}/tasks` | scheduled tasks | **Upstream stub**: in current Crafty builds the handler is `# TODO: create and read` with a mismatched `get(server_id, task_id)` signature, so listing always answers HTTP 500 (Tornado TypeError). crafty-mcp detects this and explains it instead of dumping the traceback |
 | POST | `/api/v2/servers/{serverID}/tasks` | create schedule | fields: `name, enabled, action, interval, interval_type, command, cron_string, one_time, delay, parent` |
-| DELETE | `/api/v2/servers/{serverID}/tasks/{TaskID}` | delete schedule | |
+| PATCH | `/api/v2/servers/{serverID}/tasks/{TaskID}` | modify schedule | implemented upstream (`task_patch_schema`) |
+| DELETE | `/api/v2/servers/{serverID}/tasks/{TaskID}` | delete schedule | implemented upstream |
+| POST | `/api/v2/servers/{serverID}/tasks/{TaskID}/run` | trigger a task immediately | exists upstream; NOT exposed by crafty-mcp (use with caution) |
 
 ## File manager (undocumented in the public spec, verified live)
 

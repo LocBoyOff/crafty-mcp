@@ -376,7 +376,19 @@ class Api:
     # -- tasks -------------------------------------------------------------------------
 
     def tasks_list(self, server_id: str | None = None) -> dict:
-        result = self._transport().request("GET", self._base(server_id) + "/tasks")
+        try:
+            result = self._transport().request("GET", self._base(server_id) + "/tasks")
+        except ServerError as err:
+            if "internal error" in err.message or "Traceback" in err.message:
+                friendly = ServerError(
+                    "This Crafty build does not implement task listing — its API handler is an "
+                    "upstream stub ('TODO: create and read') that always answers HTTP 500."
+                )
+                friendly.hint = ("Single-task operations do work: task_create (POST /tasks), "
+                                 "task_delete and PATCH /tasks/{TaskID}. View existing schedules "
+                                 "in the panel UI.")
+                raise friendly from None
+            raise
         data = result.get("data", result) if isinstance(result, dict) else result
         return {"tasks": data}
 

@@ -245,6 +245,36 @@ class ApiUnitTests(unittest.TestCase):
         self.assertEqual(uploads[0][3], b"data")  # raw_body
         self.assertEqual(result["bytes"], 4)
 
+    def test_traceback_bodies_are_sanitized(self):
+        from crafty_mcp.transport import Transport
+
+        dirty = ('Traceback (most recent call last):\n'
+                 '  File "/var/opt/minecraft/crafty/.venv/lib/tornado/web.py", line 2002\n'
+                 'TypeError: get() missing 1 required positional argument: \'task_id\'')
+        clean = Transport.sanitize_error_body(dirty)
+        self.assertNotIn("/var/opt", clean)
+        self.assertIn("final exception", clean)
+        self.assertIn("TypeError", clean)
+
+    def test_tasks_list_stub_returns_friendly_error(self):
+        from crafty_mcp.api import Api
+        from crafty_mcp.errors import ServerError
+
+        class StubbornTransport:
+            def request(self, method, path, **kw):
+                raise ServerError("Crafty HTTP 500: panel internal error (final exception): "
+                                  "TypeError: get() missing 1 required positional argument: 'task_id'")
+
+            def download(self, path, max_bytes):
+                return b""
+
+        settings = Settings(url="https://panel.invalid", server_id="cafebabedeadbeef0000000000000000", token="t" * 16)
+        api = Api(settings, transport_factory=lambda: StubbornTransport())
+        with self.assertRaises(ServerError) as ctx:
+            api.tasks_list()
+        self.assertIn("does not implement task listing", ctx.exception.message)
+        self.assertIsNotNone(ctx.exception.hint)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
