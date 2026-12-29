@@ -3,7 +3,7 @@
 This document is written **for an AI agent** (OpenCode, Claude Code, Codex, Cursor, …)
 that is asked by a human to set up Crafty MCP. The typical chat looks like:
 
-> User: «Вот адрес панели https://panel.example.com:52102 и ключ eyJhb… — поставь мне crafty»
+> User: «Вот адрес панели https://panel.example.com:8443 и ключ <API KEY> — поставь мне crafty»
 
 Follow this recipe top to bottom. Do not ask the user to edit files manually.
 
@@ -11,7 +11,7 @@ Follow this recipe top to bottom. Do not ask the user to edit files manually.
 
 | Input | Required | Notes |
 |---|---|---|
-| Panel URL | yes | HTTPS origin, e.g. `https://panel.example.com:52102` |
+| Panel URL | yes | HTTPS origin, e.g. `https://panel.example.com:8443` |
 | API key | yes | Created in the Crafty panel under the user avatar → *API Keys* |
 | Which server to manage | only if several | If the key sees >1 server, ask the user to pick (the tool lists candidates) |
 | Safety policy | optional | Ask whether mutating tools should be enabled (`--allow-write`) or read-only |
