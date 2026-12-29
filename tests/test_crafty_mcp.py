@@ -92,6 +92,19 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(resp["error"]["code"], -32601)
         self.assertIsNone(mcp.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
 
+    def test_confirm_declared_in_every_mutating_schema(self):
+        """Regression: strict MCP clients strip args missing from inputSchema;
+        if 'confirm' is not declared, the gate can never be satisfied end-to-end."""
+        mcp, _, _ = make_server()
+        for tool in mcp.tools_list()["tools"]:
+            mutating = not tool["annotations"]["readOnlyHint"]
+            props = tool["inputSchema"].get("properties", {})
+            if mutating:
+                self.assertIn("confirm", props, tool["name"])
+                self.assertFalse(tool["inputSchema"].get("additionalProperties", True), tool["name"])
+            else:
+                self.assertNotIn("confirm", props, tool["name"])
+
     def test_tools_have_schemas_and_annotations(self):
         mcp, _, _ = make_server()
         tools = mcp.tools_list()["tools"]

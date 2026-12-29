@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.5.1 — hotfix: confirm anchor reachable through strict MCP clients
+
+Found by an agent field test through the OpenCode Code Mode proxy: `confirm=true` never
+reached the gate even though the user had explicitly consented. Root cause was ours:
+during the v0.5.0 schema cleanup the `confirm` property was removed from every tool's
+inputSchema while `additionalProperties` stayed `false`. Strict MCP clients strip arguments
+that are not declared in the schema — so `confirm` (undeclared) was silently dropped in
+transit, while declared parameters like `server_id` passed through. Direct stdio calls
+(no schema enforcement) were unaffected, which is why local tests stayed green.
+
+- The consent anchor is now injected centrally into every mutating tool's inputSchema at
+  registration time (ToolSpec), so it can never drift from the gate again.
+- Regression guard: unit test + self-test check assert `confirm` is declared in the schema
+  of every non-read-only tool (and absent from read tools).
+- No behaviour change otherwise; the gate semantics of v0.5.0 are untouched.
+
 ## v0.5.0 — ULTIMATE edition: single confirm anchor
 
 Operator decision: full openness with one mechanical anchor instead of layered configuration

@@ -28,6 +28,11 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 
 SERVER_ID_PROP = {"type": "string", "description": "Target Crafty server id (UUID). Defaults to the configured server."}
+CONFIRM_PROP = {
+    "type": "boolean",
+    "description": "Consent anchor: set to true ONLY after the user explicitly agreed to THIS exact "
+                   "action. One confirmation covers exactly one call.",
+}
 
 
 def _schema(props: dict, required: list[str] | None = None) -> dict:
@@ -52,6 +57,13 @@ class ToolSpec:
         self.annotations = annotations
         self.tier = tier
         self.handler = handler
+        # CRITICAL: the consent anchor must be DECLARED in the schema. Strict MCP
+        # clients strip arguments not present in inputSchema (additionalProperties
+        # is false), which silently ate confirm=true and broke the gate end-to-end.
+        if tier != "read":
+            props = self.input_schema.setdefault("properties", {})
+            if "confirm" not in props:
+                props["confirm"] = CONFIRM_PROP
 
     def listing(self) -> dict:
         description = self.description

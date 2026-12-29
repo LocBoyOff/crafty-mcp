@@ -186,6 +186,12 @@ def cmd_selftest() -> int:
             "every tool has description+schema+annotations",
             all(t.get("description") and t.get("inputSchema") and t.get("annotations") for t in tools.values()),
         )
+        undeclared = [
+            n for n, t in tools.items()
+            if not t["annotations"]["readOnlyHint"]
+            and "confirm" not in t.get("inputSchema", {}).get("properties", {})
+        ]
+        check("confirm declared in every mutating schema", not undeclared, str(undeclared))
 
         status = mcp.handle_message(
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "server_status", "arguments": {}}}
