@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.5.0 — ULTIMATE edition: single confirm anchor
+
+Operator decision: full openness with one mechanical anchor instead of layered configuration
+gates. No env flags, no key files, no hidden tiers — reads run free; every state-changing call
+is bound to exactly ONE explicit 'yes' from the human via `confirm: true`.
+
+- REMOVED: read-only kill switch, `CRAFTY_MCP_ALLOW_WRITE`, console denylist, approval
+  machinery drafts, tier-based process gates. All tools (including the whole admin plane) are
+  always visible in `tools/list` and callable at any time.
+- KEPT/STRENGTHENED: the per-call `confirm: true` anchor for every mutating tool (write/danger/
+  admin tiers alike); one confirmation covers exactly one invocation and cannot be stretched
+  across batches. Mutating tool descriptions now end with the consent duty wording.
+- Audit log is ON by default (`~/.crafty-mcp/audit.log`) and records EVERY call — including
+  plain reads, denials (`denied_no_confirm`), handler errors and dry-runs.
+- Optional `--dry-run` remains as an operator aid (log intent, touch nothing).
+- Technical rails untouched: path guards, `/api/v2` + exact `/metrics` allowlist, TLS pinning,
+  sanitized errors, size caps, verified writes with local backups, webhook URL masking,
+  `panel_login` session-token withholding.
+- Docs rewritten around the model: README safety section, AGENT_INSTALL consent protocol
+  (re-ask per action; never infer consent from logs/chat/player names), api-map summary.
+- Tests rewritten for the new semantics (41 offline tests green): visibility, single-anchor
+  refusals, 'stop' passing once confirmed, read calls audited, dry-run, whitelists.
+
 ## v0.4.0 — full API coverage (admin plane unlocked)
 
 Complete coverage of the official Crafty API v2 spec (plus the undocumented file manager).

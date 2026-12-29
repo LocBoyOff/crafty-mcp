@@ -235,8 +235,6 @@ def cmd_setup(argv: list[str]) -> int:
     parser.add_argument("--server-name", help="Pick the default server by (partial) name")
     parser.add_argument("--fingerprint", help="Require this exact TLS certificate SHA-256 fingerprint")
     parser.add_argument("--no-pin", action="store_true", help="Do not pin the certificate")
-    parser.add_argument("--readonly", action="store_true", help="Write config with read-only mode on")
-    parser.add_argument("--allow-write", action="store_true", help="Write config with write access enabled")
     parser.add_argument("--dry-run", action="store_true", help="Write config with dry-run mode on")
     parser.add_argument("--config", help="Config file path (default ~/.crafty-mcp/config.json)")
     parser.add_argument("--force", action="store_true", help="Overwrite an existing config file")
@@ -324,8 +322,6 @@ def cmd_setup(argv: list[str]) -> int:
         "server_id": (chosen or {}).get("server_id") or args.server_id or "",
         "token": token,
         "certificate_sha256": fingerprint or "",
-        "readonly": bool(args.readonly),
-        "allow_write": bool(args.allow_write),
         "dry_run": bool(args.dry_run),
         "audit_log": str(home_state / "audit.log"),
         "backups_dir": str(home_state / "backups"),
@@ -363,13 +359,13 @@ def cmd_setup(argv: list[str]) -> int:
         "url": config["url"],
         "default_server": {"id": config["server_id"], "name": (chosen or {}).get("server_name")},
         "certificate_pinned": bool(fingerprint),
-        "policy": {"readonly": config["readonly"], "allow_write": config["allow_write"], "dry_run": config["dry_run"]},
+        "policy": {"dry_run": config["dry_run"], "audit_log": config["audit_log"]},
         "registered_clients": registered,
         "launch_command": command,
         "launch_environment": env,
         "next_steps": [
             "Verify: crafty-mcp --probe",
-            "Optional safety: re-run with --readonly to hide mutating tools",
+            "Mutating tools need an explicit user 'yes' per call plus confirm=true — see README",
             "Restart the MCP client (or reload config) so it picks up the new server",
         ],
         "warnings": warnings,

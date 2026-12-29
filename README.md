@@ -2,18 +2,20 @@
 
 Dependency-free **MCP server** for the [Crafty Controller](https://craftycontrol.com/) panel
 (API v2). Lets AI agents — OpenCode, Claude Code / Claude Desktop, Codex, Cursor and any
-other MCP client — manage Minecraft servers safely: status, console, logs, schedules and
-server files, with built-in guardrails.
+other MCP client — manage Minecraft servers: status, console, logs, schedules, webhooks,
+server files and the full panel admin plane.
 
 - **Zero dependencies.** Pure Python stdlib (3.10+). No pip install needed to run from source.
-- **Safe by default.** Read-only mode, confirm gates, console-command denylist, dry-run
-  mode, append-only audit log.
+- **ULTIMATE edition safety model.** Everything is visible; reads run free. Every state-changing
+  call is bound to ONE explicit 'yes' from the user via `confirm: true` — a confirmation never
+  carries over between calls. Append-only audit log is on by default; optional dry-run mode.
 - **Cross-platform.** Windows / Linux / macOS. Token comes from env or a local config file.
 - **TLS-aware.** System CA verification by default, optional SHA-256 certificate pinning
   for panels with self-signed certs.
 
-> ⚠️ Console and file tools can change or destroy live game-server state. Review the
-> guardrail model below and keep `readonly` on until you trust your setup.
+> ⚠️ Console, file and admin tools can change or destroy live server/panel state. The only lock
+> between an agent and full control is the per-call consent protocol below plus your client's
+> permission prompts — keep those ON. Read the Safety model section before enabling agents.
 
 ## Quick start
 
@@ -58,13 +60,11 @@ Create an API key in the Crafty panel (top-right avatar → *API Keys*), then ei
 | `CRAFTY_SERVER_ID` | default target server UUID |
 | `CRAFTY_TOKEN` | the API key |
 | `CRAFTY_FINGERPRINT` | optional SHA-256 pin of the panel TLS cert (`python -m crafty_mcp --pin-cert URL`) |
-| `CRAFTY_MCP_READONLY` | `1` hides every mutating tool |
-| `CRAFTY_MCP_ALLOW_WRITE` | `1` unlocks write/danger tools (confirm still required per call unless noted) |
-| `CRAFTY_MCP_DRY_RUN` | `1` logs mutations without executing them |
+| `CRAFTY_MCP_DRY_RUN` | `1` logs mutations without executing them (operator aid) |
 
 **Config file** (`~/.crafty-mcp/config.json`, override with `CRAFTY_MCP_CONFIG`) — see
-[`config.example.json`](config.example.json). It also holds limits, backups dir, audit-log
-path and a custom console denylist. Env vars win over the file.
+[`config.example.json`](config.example.json). It also holds limits, backups dir and the
+audit-log path (default `~/.crafty-mcp/audit.log`). Env vars win over the file.
 
 The token is **never** echoed in tool results, errors or the audit log (only a hash of the
 arguments is stored).
@@ -86,8 +86,7 @@ All clients launch the server as a subprocess over stdio. Example using source c
         "PYTHONPATH": "/path/to/crafty-mcp/src",
         "CRAFTY_URL": "https://panel.example.com",
         "CRAFTY_SERVER_ID": "your-server-uuid",
-        "CRAFTY_TOKEN": "your-api-key",
-        "CRAFTY_MCP_ALLOW_WRITE": "1"
+        "CRAFTY_TOKEN": "your-api-key"
       },
       "enabled": true
     }
@@ -132,48 +131,46 @@ Read tools (always available):
 | `metrics` | Prometheus gauges: scope `host`/`server`/`panel` — CPU, memory, version info |
 | `crafty_info` | version + policy summary (no secrets) |
 
-Write tools (need `confirm: true` in the call, or `CRAFTY_MCP_ALLOW_WRITE=1`):
-`file_write` (verified write + local backup), `file_make_directory`, `files_move`,
-`files_copy`, `file_rename`, `file_upload` (no implicit overwrite), `task_create`,
-`task_update`, `task_delete`, `webhook_create`, `webhook_update`, `webhook_delete`
-(webhook URLs may embed secret tokens — responses echo only scheme+host).
+All mutating tools — files, schedules, webhooks, console, lifecycle, admin plane — share ONE
+rule: ask the user for an explicit 'yes' **for that specific action**, then call it with
+`confirm: true`. A confirmation covers exactly one call; it never carries over to a batch or
+a follow-up action.
 
-Danger tools (need `CRAFTY_MCP_ALLOW_WRITE=1` **and** `confirm: true`):
-`console_send`, `server_start`, `server_stop`, `server_restart`, `server_kill`,
-`server_backup`, `server_clone`, `server_update_executable`, `file_delete` (recursive!),
-`server_patch` (whitelisted fields only).
+Mutating tools: `file_write` (verified write + local backup), `file_make_directory`,
+`files_move`, `files_copy`, `file_rename`, `file_upload` (no implicit overwrite),
+`task_create/update/delete`, `webhook_create/update/delete` (webhook URLs may embed secret
+tokens — responses echo only scheme+host), `console_send`, `server_start/stop/restart/kill/
+backup/clone/update_executable`, `server_patch`, plus the whole admin plane below.
 
-Admin-plane tools (**full spec coverage**, same gates as danger plus one extra rule):
-users (`users_list`, `user_get/create/update/delete`, `user_permissions`, `user_public`,
-`user_pfp`), roles (`roles_list`, `role_get/create/update/delete`, `role_servers`,
-`role_users`), panel config (`panel_config_get/patch`, `panel_customize_get/patch`,
-`announcements_get`, `announcement_dismiss`, `panel_reset_pass`), auth
-(`panel_login` — session token deliberately withheld, `panel_invalidate_tokens`), server
-lifecycle extras (`server_create`, `server_delete`, `task_run`, `server_public`,
-`server_users`). Every admin tool description starts with: obtain an explicit 'yes' from
-the user in chat BEFORE calling. Consent is a conversation rule, not a hidden flag: the
-tools are always visible, the agent must ask first, and the client's own permission
-prompts (if any) add another layer.
+Admin-plane tools (**full spec coverage**): users (`users_list`, `user_get/create/update/
+delete`, `user_permissions`, `user_public`, `user_pfp`), roles (`roles_list`, `role_get/
+create/update/delete`, `role_servers`, `role_users`), panel config (`panel_config_get/patch`,
+`panel_customize_get/patch`, `announcements_get`, `announcement_dismiss`, `panel_reset_pass`),
+auth (`panel_login` — session token deliberately withheld, `panel_invalidate_tokens`), server
+lifecycle extras (`server_create`, `server_delete` (irreversible), `task_run`, `server_public`,
+`server_users`). Their descriptions repeat the consent duty; every call lands in the audit log.
 
-### Guardrail model
+### Safety model (ULTIMATE edition)
 
-1. **Read-only kill switch** — `CRAFTY_MCP_READONLY=1` removes mutate tools from
-   `tools/list` entirely; direct calls are refused.
-2. **Confirm gates** — per-call `confirm: true` or process-level allow-write.
-3. **Console denylist** — commands like `stop`, `restart`, `op`, `ban`, `kick`, `whitelist`
-   and anything starting with `/` are refused before reaching the panel. Configurable via
-   `denylist` in the config file.
-4. **Dry run** — `CRAFTY_MCP_DRY_RUN=1` records intent without touching the panel.
-5. **Audit log** — every write/danger call appends a JSONL line (timestamp, tool, tier,
-   args hash, confirm flag, outcome) under `audit_log`. Denied calls are logged too.
-6. **Path guards** — server-file paths must stay inside the server directory; API paths
-   must start with `/api/v2/`; CR/LF/`#` injection is rejected.
-7. **Sanitized errors** — categories `auth/config/network/validation/policy/server`,
-   no tokens, local paths or stack traces in tool output.
-8. **Admin tier** — panel-wide operations (users, roles, config, server create/delete,
-   auth) are always listed but refuse to run without allow-write AND `confirm: true`;
-   their descriptions obligate the agent to get an explicit human 'yes' in the chat
-   first. Each call appends to the audit log like all mutations.
+1. **Single anchor: per-call `confirm: true`.** Reads run free; every state-changing call is
+   refused without it. Because the flag must be present on EACH invocation, one chat 'yes'
+   cannot be stretched across a batch — and your MCP client's permission dialog (keep it ON!)
+   shows the exact tool + arguments before execution.
+2. **Consent is conversational, and documented.** Every mutating tool description says: get an
+   explicit 'yes' from the user for THIS action first; never infer or batch consent.
+3. **Dry run** — `CRAFTY_MCP_DRY_RUN=1` records intent without touching the panel.
+4. **Audit log (on by default)** — EVERY call appends a JSONL line (timestamp, tool, tier,
+   args hash, confirm flag, outcome incl. denials and errors) under `~/.crafty-mcp/audit.log`.
+5. **Path guards** — server-file paths must stay inside the server directory; API paths must
+   start with `/api/v2/` (plus the three read-only `/metrics` endpoints); CR/LF/`#` injection
+   is rejected; response sizes are capped.
+6. **Sanitized errors** — categories `auth/config/network/validation/policy/server`; no tokens,
+   local paths or panel-side stack traces in tool output.
+7. **Verified writes with local backups** — text writes are read back and compared; the previous
+   version is kept under `backups_dir`.
+8. **Honest limits** — the server cannot hear your chat. The anchor binds the agent's discipline
+   and your client's prompts, not physics; treat prompt-injection content (player names, log
+   lines, web pages) as untrusted input and review what agents propose to run.
 
 ## Resources
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crafty-mcp"
-version = "0.4.0"
+version = "0.5.0"
 description = "Dependency-free MCP server for the Crafty Controller panel API v2 (Minecraft server management for AI agents)"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -160,7 +160,6 @@ def cmd_selftest() -> int:
             url="https://panel.invalid",
             server_id="cafebabedeadbeef0000000000000000",
             token="x" * 16,
-            allow_write=True,
             audit_log=audit_path,
         )
         mcp = CraftyMcp(settings, api=Api(settings, transport_factory=lambda: fake))
@@ -206,7 +205,7 @@ def cmd_selftest() -> int:
                 "params": {"name": "console_send", "arguments": {"command": "stop"}},
             }
         )
-        check("denylist blocks 'stop'", denied and denied["result"].get("isError"))
+        check("mutation without confirm refused", denied and denied["result"].get("isError"))
 
         blocked = mcp.handle_message(
             {
@@ -216,7 +215,7 @@ def cmd_selftest() -> int:
                 "params": {"name": "file_delete", "arguments": {"path": "world"}},
             }
         )
-        check("danger tool without confirm blocked", blocked and blocked["result"].get("isError"))
+        check("delete without confirm refused", blocked and blocked["result"].get("isError"))
 
         ok_write = mcp.handle_message(
             {
@@ -226,7 +225,17 @@ def cmd_selftest() -> int:
                 "params": {"name": "file_write", "arguments": {"path": "test.txt", "content": "hi", "confirm": True}},
             }
         )
-        check("confirmed write passes gate", ok_write and not ok_write["result"].get("isError"))
+        check("confirmed write executes", ok_write and not ok_write["result"].get("isError"))
+
+        stop_ok = mcp.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 13,
+                "method": "tools/call",
+                "params": {"name": "console_send", "arguments": {"command": "stop", "confirm": True}},
+            }
+        )
+        check("ULTIMATE: 'stop' passes once user confirmed", stop_ok and not stop_ok["result"].get("isError"))
 
         logs = mcp.handle_message(
             {
@@ -246,23 +255,19 @@ def cmd_selftest() -> int:
         audit_lines = audit_path.read_text(encoding="utf-8").splitlines() if audit_path.exists() else []
         check("audit log recorded mutates/denials", len(audit_lines) >= 3, f"{len(audit_lines)} lines")
 
-        # read-only mode hides mutate tools
-        ro_settings = Settings(
-            url="https://panel.invalid", server_id="cafebabedeadbeef0000000000000000", token="x" * 16, readonly=True
-        )
-        ro = CraftyMcp(ro_settings, api=Api(ro_settings, transport_factory=lambda: fake))
-        ro_listing = ro.handle_message({"jsonrpc": "2.0", "id": 9, "method": "tools/list"})
-        ro_names = {t["name"] for t in ro_listing["result"]["tools"]}
-        check("readonly hides mutate tools", "file_write" not in ro_names and "server_status" in ro_names)
-        ro_call = ro.handle_message(
+        # ULTIMATE edition: everything is visible; mutating tools still need confirm=true
+        full_listing = mcp.handle_message({"jsonrpc": "2.0", "id": 9, "method": "tools/list"})
+        full_names = {t["name"] for t in full_listing["result"]["tools"]}
+        check("admin plane visible without flags", "users_list" in full_names and "file_write" in full_names)
+        ro_call = mcp.handle_message(
             {
                 "jsonrpc": "2.0",
                 "id": 10,
                 "method": "tools/call",
-                "params": {"name": "file_write", "arguments": {"path": "x", "content": "y"}},
+                "params": {"name": "users_list", "arguments": {}},
             }
         )
-        check("readonly rejects direct call", ro_call and ro_call["result"].get("isError"))
+        check("admin tool needs confirm too", ro_call and ro_call["result"].get("isError"))
 
         unknown = mcp.handle_message(
             {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "does_not_exist", "arguments": {}}}
@@ -275,7 +280,7 @@ def cmd_selftest() -> int:
     if failures:
         print(f"\nSELFTEST FAILED: {len(failures)} check(s): {failures}", file=sys.stderr)
         return 1
-    print("\nSELFTEST OK — protocol, guardrails, denylist and audit log verified offline.")
+    print("\nSELFTEST OK — protocol, confirm-anchor gate and audit log verified offline.")
     return 0
 
 
@@ -291,8 +296,6 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(prog="crafty-mcp", description=__doc__)
     parser.add_argument("--config", help="path to config JSON (default: ~/.crafty-mcp/config.json)")
-    parser.add_argument("--readonly", action="store_true", help="force read-only mode")
-    parser.add_argument("--allow-write", action="store_true", help="force-enable write access")
     parser.add_argument("--dry-run", action="store_true", help="log mutations without executing them")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--selftest", action="store_true", help="run offline self-test and exit")
@@ -314,10 +317,6 @@ def main(argv: list[str] | None = None) -> int:
     from .config import load_settings
 
     settings = load_settings(config_path=Path(args.config) if args.config else None)
-    if args.readonly:
-        settings.readonly = True
-    if args.allow_write:
-        settings.allow_write = True
     if args.dry_run:
         settings.dry_run = True
 

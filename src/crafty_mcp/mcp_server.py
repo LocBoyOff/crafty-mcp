@@ -28,10 +28,6 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 
 SERVER_ID_PROP = {"type": "string", "description": "Target Crafty server id (UUID). Defaults to the configured server."}
-CONFIRM_PROP = {
-    "type": "boolean",
-    "description": "Must be true to execute state-changing operations when write access is not pre-enabled.",
-}
 
 
 def _schema(props: dict, required: list[str] | None = None) -> dict:
@@ -58,9 +54,13 @@ class ToolSpec:
         self.handler = handler
 
     def listing(self) -> dict:
+        description = self.description
+        if self.tier != "read":
+            description += (" Before calling, obtain an explicit 'yes' from the user for THIS action, then "
+                            "pass confirm=true. One confirmation covers exactly one call.")
         return {
             "name": self.name,
-            "description": self.description,
+            "description": description,
             "inputSchema": self.input_schema,
             "annotations": self.annotations,
         }
@@ -202,7 +202,7 @@ class CraftyMcp:
             ToolSpec(
                 "crafty_info",
                 "Server self-description: package version, panel host, policy flags "
-                "(readonly/allow_write/dry_run). No secrets included.",
+                "(dry_run, audit path). No secrets included.",
                 _schema({}),
                 READ_ONLY,
                 "read",
@@ -227,7 +227,6 @@ class CraftyMcp:
                         "path": {"type": "string"},
                         "content": {"type": "string"},
                         "content_b64": {"type": "string"},
-                        "confirm": CONFIRM_PROP,
                         **self._server_props(),
                     },
                     ["path"],
@@ -250,7 +249,6 @@ class CraftyMcp:
                     {
                         "path": {"type": "string"},
                         "directory": {"type": "boolean", "default": True},
-                        "confirm": CONFIRM_PROP,
                         **self._server_props(),
                     },
                     ["path"],
@@ -270,7 +268,6 @@ class CraftyMcp:
                     {
                         "path": {"type": "string"},
                         "target_dir": {"type": "string"},
-                        "confirm": CONFIRM_PROP,
                         **self._server_props(),
                     },
                     ["path", "target_dir"],
@@ -290,7 +287,6 @@ class CraftyMcp:
                     {
                         "path": {"type": "string"},
                         "target_dir": {"type": "string"},
-                        "confirm": CONFIRM_PROP,
                         **self._server_props(),
                     },
                     ["path", "target_dir"],
@@ -310,7 +306,6 @@ class CraftyMcp:
                     {
                         "path": {"type": "string"},
                         "new_name": {"type": "string"},
-                        "confirm": CONFIRM_PROP,
                         **self._server_props(),
                     },
                     ["path", "new_name"],
@@ -333,7 +328,6 @@ class CraftyMcp:
                         },
                         "remote_dir": {"type": "string", "default": "."},
                         "overwrite": {"type": "boolean", "default": False},
-                        "confirm": CONFIRM_PROP,
                         **self._server_props(),
                     },
                     ["local_path"],
@@ -359,7 +353,7 @@ class CraftyMcp:
                         "action": {
                             "type": "string",
                             "description": "Crafty scheduler action, e.g. custom_command, restart, "
-                                           "broadcast, start, stop.",
+                            "broadcast, start, stop.",
                         },
                         "enabled": {"type": "boolean", "default": True},
                         "interval": {"type": "integer", "minimum": 1, "default": 1},
@@ -375,7 +369,6 @@ class CraftyMcp:
                         },
                         "one_time": {"type": "boolean", "default": False},
                         "delay": {"type": "integer", "default": 0},
-                        "confirm": CONFIRM_PROP,
                         **self._server_props(),
                     },
                     ["name", "action"],
@@ -402,23 +395,26 @@ class CraftyMcp:
                 "Modify fields of an existing scheduled task (PATCH /tasks/{TaskID}). Allowed fields: "
                 "name, enabled, action, action_id, interval, interval_type, start_time, command, "
                 "one_time, cron_string, parent, delay. Unknown fields are rejected.",
-                _schema({
-                    "task_id": {"type": "string"},
-                    "fields": {"type": "object", "description": "Subset of allowed task fields to change."},
-                    "confirm": CONFIRM_PROP,
-                    **self._server_props(),
-                }, ["task_id", "fields"]),
+                _schema(
+                    {
+                        "task_id": {"type": "string"},
+                        "fields": {"type": "object", "description": "Subset of allowed task fields to change."},
+                        **self._server_props(),
+                    },
+                    ["task_id", "fields"],
+                ),
                 MUTATING,
                 "write",
-                lambda args: api.task_update(args["task_id"], args.get("fields") or {},
-                                             server_id=args.get("server_id")),
+                lambda args: api.task_update(
+                    args["task_id"], args.get("fields") or {}, server_id=args.get("server_id")
+                ),
             )
         )
         self._register(
             ToolSpec(
                 "task_delete",
                 "Delete a scheduled task by its id (see tasks_list).",
-                _schema({"task_id": {"type": "string"}, "confirm": CONFIRM_PROP, **self._server_props()}, ["task_id"]),
+                _schema({"task_id": {"type": "string"}, **self._server_props()}, ["task_id"]),
                 DESTRUCTIVE,
                 "write",
                 lambda args: api.task_delete(args["task_id"], server_id=args.get("server_id")),
@@ -440,25 +436,32 @@ class CraftyMcp:
                 "Create a webhook that sends server events to an external URL (Discord/Mattermost/Slack/Teams "
                 "providers, or custom via body template). URLs may embed secret tokens — responses echo only "
                 "scheme+host. trigger is a list of event names as used by the panel.",
-                _schema({
-                    "webhook_type": {"type": "string", "enum": ["Discord", "Mattermost", "Slack", "Teams"]},
-                    "name": {"type": "string"},
-                    "url": {"type": "string", "description": "Target https:// (or http://) endpoint."},
-                    "bot_name": {"type": "string", "default": ""},
-                    "trigger": {"type": "array", "items": {"type": "string"}},
-                    "body": {"type": "string", "description": "Message template rendered per event."},
-                    "color": {"type": "string", "default": "#005cd1"},
-                    "enabled": {"type": "boolean", "default": True},
-                    "confirm": CONFIRM_PROP,
-                    **self._server_props(),
-                }, ["webhook_type", "name", "url"]),
+                _schema(
+                    {
+                        "webhook_type": {"type": "string", "enum": ["Discord", "Mattermost", "Slack", "Teams"]},
+                        "name": {"type": "string"},
+                        "url": {"type": "string", "description": "Target https:// (or http://) endpoint."},
+                        "bot_name": {"type": "string", "default": ""},
+                        "trigger": {"type": "array", "items": {"type": "string"}},
+                        "body": {"type": "string", "description": "Message template rendered per event."},
+                        "color": {"type": "string", "default": "#005cd1"},
+                        "enabled": {"type": "boolean", "default": True},
+                        **self._server_props(),
+                    },
+                    ["webhook_type", "name", "url"],
+                ),
                 MUTATING,
                 "write",
                 lambda args: api.webhook_create(
-                    webhook_type=args["webhook_type"], name=args["name"], url=args["url"],
-                    bot_name=args.get("bot_name", ""), trigger=args.get("trigger"),
-                    body=args.get("body", ""), color=args.get("color", "#005cd1"),
-                    enabled=bool(args.get("enabled", True)), server_id=args.get("server_id"),
+                    webhook_type=args["webhook_type"],
+                    name=args["name"],
+                    url=args["url"],
+                    bot_name=args.get("bot_name", ""),
+                    trigger=args.get("trigger"),
+                    body=args.get("body", ""),
+                    color=args.get("color", "#005cd1"),
+                    enabled=bool(args.get("enabled", True)),
+                    server_id=args.get("server_id"),
                 ),
             )
         )
@@ -467,24 +470,26 @@ class CraftyMcp:
                 "webhook_update",
                 "Modify fields of an existing webhook. Allowed fields: webhook_type, name, url, bot_name, "
                 "trigger, body, color, enabled. Unknown fields are rejected.",
-                _schema({
-                    "webhook_id": {"type": "string"},
-                    "fields": {"type": "object", "description": "Subset of allowed webhook fields to change."},
-                    "confirm": CONFIRM_PROP,
-                    **self._server_props(),
-                }, ["webhook_id", "fields"]),
+                _schema(
+                    {
+                        "webhook_id": {"type": "string"},
+                        "fields": {"type": "object", "description": "Subset of allowed webhook fields to change."},
+                        **self._server_props(),
+                    },
+                    ["webhook_id", "fields"],
+                ),
                 MUTATING,
                 "write",
-                lambda args: api.webhook_update(args["webhook_id"], args.get("fields") or {},
-                                                server_id=args.get("server_id")),
+                lambda args: api.webhook_update(
+                    args["webhook_id"], args.get("fields") or {}, server_id=args.get("server_id")
+                ),
             )
         )
         self._register(
             ToolSpec(
                 "webhook_delete",
                 "Delete a webhook by its id; event notifications stop immediately.",
-                _schema({"webhook_id": {"type": "string"}, "confirm": CONFIRM_PROP, **self._server_props()},
-                        ["webhook_id"]),
+                _schema({"webhook_id": {"type": "string"}, **self._server_props()}, ["webhook_id"]),
                 DESTRUCTIVE,
                 "write",
                 lambda args: api.webhook_delete(args["webhook_id"], server_id=args.get("server_id")),
@@ -495,9 +500,10 @@ class CraftyMcp:
         self._register(
             ToolSpec(
                 "console_send",
-                "Send a raw console command to the running game server (no leading slash). Dangerous commands "
-                "(stop/op/ban/...) are blocked by the denylist. Accepted != executed; poll logs/status to verify.",
-                _schema({"command": {"type": "string"}, "confirm": CONFIRM_PROP, **self._server_props()}, ["command"]),
+                "Send a raw console command to the running game server (no leading slash), e.g. 'say hi' or "
+                "'list'. Accepted != executed; poll logs/status to verify. Commands like 'stop' really stop "
+                "the server — get an explicit user 'yes' for THIS command first.",
+                _schema({"command": {"type": "string"}, **self._server_props()}, ["command"]),
                 MUTATING,
                 "danger",
                 lambda args: api.send_console(args["command"], server_id=args.get("server_id")),
@@ -509,7 +515,7 @@ class CraftyMcp:
                 ToolSpec(
                     f"server_{verb}",
                     f"Send the '{action}' action to the panel-managed server. This changes server lifecycle state.",
-                    _schema({"confirm": CONFIRM_PROP, **self._server_props()}, []),
+                    _schema({**self._server_props()}, []),
                     DESTRUCTIVE if verb in ("kill", "backup", "update_executable") else MUTATING,
                     "danger",
                     (lambda a: lambda args: api.action(a, args.get("server_id")))(action),
@@ -519,7 +525,7 @@ class CraftyMcp:
             ToolSpec(
                 "file_delete",
                 "Delete a file or directory from the server files. Directory deletion is RECURSIVE and irreversible.",
-                _schema({"path": {"type": "string"}, "confirm": CONFIRM_PROP, **self._server_props()}, ["path"]),
+                _schema({"path": {"type": "string"}, **self._server_props()}, ["path"]),
                 DESTRUCTIVE,
                 "danger",
                 lambda args: api.file_delete(args["path"], server_id=args.get("server_id")),
@@ -533,7 +539,6 @@ class CraftyMcp:
                     {
                         "path": {"type": "string"},
                         "max_bytes": {"type": "integer", "minimum": 1},
-                        "confirm": CONFIRM_PROP,
                         **self._server_props(),
                     },
                     ["path"],
@@ -548,11 +553,10 @@ class CraftyMcp:
         self._register(
             ToolSpec(
                 "server_patch",
-                "Modify limited server settings (currently only server_name). Requires allow-write AND confirm.",
+                "Modify limited server settings (currently only server_name). Affects the server record on the panel.",
                 _schema(
                     {
                         "fields": {"type": "object", "description": "Only {'server_name': '...'} is accepted."},
-                        "confirm": CONFIRM_PROP,
                         **self._server_props(),
                     },
                     ["fields"],
@@ -564,112 +568,227 @@ class CraftyMcp:
         )
 
         # ---- admin plane -------------------------------------------------------------
-        # Always visible (transparency first); gated by allow-write + confirm + the
-        # agent's duty to obtain explicit user consent in the conversation beforehand.
-        # Every call lands in the audit log.
-        ADMIN_HINT = ("ADMIN tool: obtain an explicit 'yes' from the user in chat BEFORE calling; "
-                      "requires allow-write and confirm=true.")
+        # Always visible (transparency first). Same single anchor as every mutating
+        # tool: explicit user 'yes' for THIS call, then confirm=true. Every call
+        # lands in the audit log.
+        ADMIN_HINT = (
+            "ADMIN tool: panel-wide power. Obtain an explicit 'yes' from the user for THIS "
+            "action before calling; it never carries over to other calls."
+        )
 
         def admin(name, description, props, required, handler, destructive=False):
-            self._register(ToolSpec(
-                name, f"{description} {ADMIN_HINT}",
-                _schema({**props, "confirm": CONFIRM_PROP, **self._server_props()}, required),
-                DESTRUCTIVE if destructive else MUTATING, "admin", handler,
-            ))
+            self._register(
+                ToolSpec(
+                    name,
+                    f"{description} {ADMIN_HINT}",
+                    _schema({**props, **self._server_props()}, required),
+                    DESTRUCTIVE if destructive else MUTATING,
+                    "admin",
+                    handler,
+                )
+            )
 
         UID = {"user_id": {"type": "string"}}
         RID = {"role_id": {"type": "string"}}
-        FLD = {"fields": {"type": "object",
-                          "description": "Field subset to send; unknown keys rejected where whitelists apply."}}
+        FLD = {
+            "fields": {
+                "type": "object",
+                "description": "Field subset to send; unknown keys rejected where whitelists apply.",
+            }
+        }
 
         # users
         admin("users_list", "List panel users.", {}, [], lambda a: api.users_list())
         admin("user_get", "Fetch one user's full record.", UID, ["user_id"], lambda a: api.user_get(a["user_id"]))
-        admin("user_create", "Create a panel user ('username' required; plus password, lang, superuser, etc.).",
-              FLD, ["fields"], lambda a: api.user_create(a["fields"]))
-        admin("user_update", "Modify a user's record.", {**UID, **FLD}, ["user_id", "fields"],
-              lambda a: api.user_update(a["user_id"], a["fields"]))
-        admin("user_delete", "Delete a user account (access revoked immediately).", UID, ["user_id"],
-              lambda a: api.user_delete(a["user_id"]), destructive=True)
-        admin("user_permissions", "Effective permission masks of a user across servers.", UID, ["user_id"],
-              lambda a: api.user_permissions(a["user_id"]))
+        admin(
+            "user_create",
+            "Create a panel user ('username' required; plus password, lang, superuser, etc.).",
+            FLD,
+            ["fields"],
+            lambda a: api.user_create(a["fields"]),
+        )
+        admin(
+            "user_update",
+            "Modify a user's record.",
+            {**UID, **FLD},
+            ["user_id", "fields"],
+            lambda a: api.user_update(a["user_id"], a["fields"]),
+        )
+        admin(
+            "user_delete",
+            "Delete a user account (access revoked immediately).",
+            UID,
+            ["user_id"],
+            lambda a: api.user_delete(a["user_id"]),
+            destructive=True,
+        )
+        admin(
+            "user_permissions",
+            "Effective permission masks of a user across servers.",
+            UID,
+            ["user_id"],
+            lambda a: api.user_permissions(a["user_id"]),
+        )
         admin("user_public", "Public profile of a user.", UID, ["user_id"], lambda a: api.user_public(a["user_id"]))
         admin("user_pfp", "Profile-picture payload of a user.", UID, ["user_id"], lambda a: api.user_pfp(a["user_id"]))
 
         # roles
         admin("roles_list", "List panel roles.", {}, [], lambda a: api.roles_list())
         admin("role_get", "Fetch one role's record.", RID, ["role_id"], lambda a: api.role_get(a["role_id"]))
-        admin("role_create", "Create a role (allowed: name, server, manager, mfa_required, permissions).",
-              FLD, ["fields"], lambda a: api.role_create(a["fields"]))
-        admin("role_update", "Modify a role (same allowed fields as role_create).", {**RID, **FLD},
-              ["role_id", "fields"], lambda a: api.role_update(a["role_id"], a["fields"]))
-        admin("role_delete", "Delete a role (attached users lose those permissions).", RID, ["role_id"],
-              lambda a: api.role_delete(a["role_id"]), destructive=True)
+        admin(
+            "role_create",
+            "Create a role (allowed: name, server, manager, mfa_required, permissions).",
+            FLD,
+            ["fields"],
+            lambda a: api.role_create(a["fields"]),
+        )
+        admin(
+            "role_update",
+            "Modify a role (same allowed fields as role_create).",
+            {**RID, **FLD},
+            ["role_id", "fields"],
+            lambda a: api.role_update(a["role_id"], a["fields"]),
+        )
+        admin(
+            "role_delete",
+            "Delete a role (attached users lose those permissions).",
+            RID,
+            ["role_id"],
+            lambda a: api.role_delete(a["role_id"]),
+            destructive=True,
+        )
         admin("role_servers", "Servers covered by a role.", RID, ["role_id"], lambda a: api.role_servers(a["role_id"]))
         admin("role_users", "Users attached to a role.", RID, ["role_id"], lambda a: api.role_users(a["role_id"]))
 
         # panel configuration
         admin("panel_config_get", "Read the whole-panel configuration.", {}, [], lambda a: api.panel_config_get())
-        admin("panel_config_patch", "Patch panel-wide settings (whitelisted keys only, e.g. max_log_lines, "
-                                    "language, superMFA). Affects EVERY server on the panel.", FLD, ["fields"],
-              lambda a: api.panel_config_patch(a["fields"]), destructive=True)
-        admin("panel_customize_get", "Read panel appearance customization.", {}, [],
-              lambda a: api.panel_customize_get())
-        admin("panel_customize_patch", "Patch panel appearance (opacity, photo).", FLD, ["fields"],
-              lambda a: api.panel_customize_patch(a["fields"]))
+        admin(
+            "panel_config_patch",
+            "Patch panel-wide settings (whitelisted keys only, e.g. max_log_lines, "
+            "language, superMFA). Affects EVERY server on the panel.",
+            FLD,
+            ["fields"],
+            lambda a: api.panel_config_patch(a["fields"]),
+            destructive=True,
+        )
+        admin(
+            "panel_customize_get", "Read panel appearance customization.", {}, [], lambda a: api.panel_customize_get()
+        )
+        admin(
+            "panel_customize_patch",
+            "Patch panel appearance (opacity, photo).",
+            FLD,
+            ["fields"],
+            lambda a: api.panel_customize_patch(a["fields"]),
+        )
         admin("announcements_get", "Read panel announcements feed.", {}, [], lambda a: api.announcements_get())
-        admin("announcement_dismiss", "Dismiss/clear an announcement by id.",
-              {"announcement_id": {"type": "string"}}, ["announcement_id"],
-              lambda a: api.announcement_dismiss(a["announcement_id"]))
-        admin("panel_reset_pass", "Invoke the panel password-reset utility (semantics depend on build; "
-                                  "verify state afterwards).", {}, [], lambda a: api.panel_reset_pass(),
-              destructive=True)
+        admin(
+            "announcement_dismiss",
+            "Dismiss/clear an announcement by id.",
+            {"announcement_id": {"type": "string"}},
+            ["announcement_id"],
+            lambda a: api.announcement_dismiss(a["announcement_id"]),
+        )
+        admin(
+            "panel_reset_pass",
+            "Invoke the panel password-reset utility (semantics depend on build; verify state afterwards).",
+            {},
+            [],
+            lambda a: api.panel_reset_pass(),
+            destructive=True,
+        )
 
         # auth plane
-        self._register(ToolSpec(
-            "panel_login",
-            "Exchange username/password for a panel session. The returned session token is "
-            "WITHHELD from output on purpose — prefer the configured API key. " + ADMIN_HINT,
-            _schema({
-                "username": {"type": "string"}, "password": {"type": "string"},
-                "totp": {"type": "string"}, "backup_code": {"type": "string"},
-                "confirm": CONFIRM_PROP,
-            }, ["username", "password"]),
-            MUTATING, "admin",
-            lambda a: api.auth_login(a["username"], a["password"], a.get("totp"), a.get("backup_code")),
-        ))
-        admin("panel_invalidate_tokens", "Invalidate tokens of the authenticated identity (may end other sessions).",
-              {}, [], lambda a: api.auth_invalidate_tokens(), destructive=True)
+        self._register(
+            ToolSpec(
+                "panel_login",
+                "Exchange username/password for a panel session. The returned session token is "
+                "WITHHELD from output on purpose — prefer the configured API key. " + ADMIN_HINT,
+                _schema(
+                    {
+                        "username": {"type": "string"},
+                        "password": {"type": "string"},
+                        "totp": {"type": "string"},
+                        "backup_code": {"type": "string"},
+                    },
+                    ["username", "password"],
+                ),
+                MUTATING,
+                "admin",
+                lambda a: api.auth_login(a["username"], a["password"], a.get("totp"), a.get("backup_code")),
+            )
+        )
+        admin(
+            "panel_invalidate_tokens",
+            "Invalidate tokens of the authenticated identity (may end other sessions).",
+            {},
+            [],
+            lambda a: api.auth_invalidate_tokens(),
+            destructive=True,
+        )
 
         # server lifecycle extras & misc admin
-        admin("server_create", "Create a new server. Body mirrors the CreateJavaServer/CreateBedrockServer "
-                               "schemas, e.g. {'name': 'x', 'create_type': 'minecraft_java', 'monitoring_type': "
-                               "'minecraft_java', 'minecraft_java_create_data': {'create_type': 'download_jar', "
-                               "'download_jar_create_data': {'category': 'mc_java_servers', 'type': 'paper', "
-                               "'version': '1.21.x', 'mem_min': 1, 'mem_max': 2, 'server_properties_port': 25565}}} "
-                               "('name' required; bedrock variant uses minecraft_bedrock_* keys and EULA acceptance).",
-              FLD, ["fields"], lambda a: api.server_create(a["fields"]), destructive=True)
-        admin("server_delete", "DELETE a server AND its files from the panel. IRREVERSIBLE.", {}, [],
-              lambda a: api.server_delete(a.get("server_id")), destructive=True)
-        admin("task_run", "Trigger a scheduled task immediately (optional cascade to reaction tasks).",
-              {"task_id": {"type": "string"}, "cascade": {"type": "boolean", "default": False}}, ["task_id"],
-              lambda a: api.task_run(a["task_id"], bool(a.get("cascade", False)), server_id=a.get("server_id")))
-        admin("server_public", "Public status-page record of a server.", {}, [],
-              lambda a: api.server_public(a.get("server_id")))
-        admin("server_users", "User ids that have access to this server.", {}, [],
-              lambda a: api.server_users(a.get("server_id")))
+        admin(
+            "server_create",
+            "Create a new server. Body mirrors the CreateJavaServer/CreateBedrockServer "
+            "schemas, e.g. {'name': 'x', 'create_type': 'minecraft_java', 'monitoring_type': "
+            "'minecraft_java', 'minecraft_java_create_data': {'create_type': 'download_jar', "
+            "'download_jar_create_data': {'category': 'mc_java_servers', 'type': 'paper', "
+            "'version': '1.21.x', 'mem_min': 1, 'mem_max': 2, 'server_properties_port': 25565}}} "
+            "('name' required; bedrock variant uses minecraft_bedrock_* keys and EULA acceptance).",
+            FLD,
+            ["fields"],
+            lambda a: api.server_create(a["fields"]),
+            destructive=True,
+        )
+        admin(
+            "server_delete",
+            "DELETE a server AND its files from the panel. IRREVERSIBLE.",
+            {},
+            [],
+            lambda a: api.server_delete(a.get("server_id")),
+            destructive=True,
+        )
+        admin(
+            "task_run",
+            "Trigger a scheduled task immediately (optional cascade to reaction tasks).",
+            {"task_id": {"type": "string"}, "cascade": {"type": "boolean", "default": False}},
+            ["task_id"],
+            lambda a: api.task_run(a["task_id"], bool(a.get("cascade", False)), server_id=a.get("server_id")),
+        )
+        admin(
+            "server_public",
+            "Public status-page record of a server.",
+            {},
+            [],
+            lambda a: api.server_public(a.get("server_id")),
+        )
+        admin(
+            "server_users",
+            "User ids that have access to this server.",
+            {},
+            [],
+            lambda a: api.server_users(a.get("server_id")),
+        )
 
         # metrics are observation-only -> read tier (paths live outside /api/v2)
-        self._register(ToolSpec(
-            "metrics",
-            "Prometheus-style gauges from the panel: scope='host' (machine CPU/memory), "
-            "scope='server' (per-server CPU/memory/version via /metrics/servers/{id}), "
-            "scope='panel' (panel process counters incl. GC).",
-            _schema({"scope": {"type": "string", "enum": ["host", "server", "panel"], "default": "host"},
-                     **self._server_props()}),
-            READ_ONLY, "read",
-            lambda a: api.metrics(a.get("scope", "host"), server_id=a.get("server_id")),
-        ))
+        self._register(
+            ToolSpec(
+                "metrics",
+                "Prometheus-style gauges from the panel: scope='host' (machine CPU/memory), "
+                "scope='server' (per-server CPU/memory/version via /metrics/servers/{id}), "
+                "scope='panel' (panel process counters incl. GC).",
+                _schema(
+                    {
+                        "scope": {"type": "string", "enum": ["host", "server", "panel"], "default": "host"},
+                        **self._server_props(),
+                    }
+                ),
+                READ_ONLY,
+                "read",
+                lambda a: api.metrics(a.get("scope", "host"), server_id=a.get("server_id")),
+            )
+        )
 
     # -- tiers mapping for guardrails -----------------------------------------------
 
@@ -690,22 +809,16 @@ class CraftyMcp:
         args = arguments if isinstance(arguments, dict) else {}
         started = time.monotonic()
 
-        # Console denylist is checked before any gate so agents get precise feedback.
-        if name == "console_send":
-            command = str(args.get("command", ""))
-            try:
-                self.guardrails.check_console_command(command)
-            except CraftyError as err:
-                self.guardrails.audit(name, spec.tier, args, "denied_denylist", err.message)
-                raise
-
+        # ULTIMATE edition: the single anchor — mutating calls must carry
+        # confirm:true, set by the agent only after an explicit 'yes' from the
+        # user for THIS call. Read calls run free.
         try:
-            self.guardrails.check(name, spec.tier, args)
+            self.guardrails.check_confirm(name, spec.tier, args)
         except CraftyError as err:
-            self.guardrails.audit(name, spec.tier, args, "denied_policy", err.message)
+            self.guardrails.audit(name, spec.tier, args, "denied_no_confirm", err.message)
             raise
 
-        if self.guardrails.dry_run and spec.tier != "read":
+        if self.settings.dry_run and spec.tier != "read":
             self.guardrails.audit(name, spec.tier, args, "dry_run")
             return {
                 "dry_run": True,
@@ -714,10 +827,12 @@ class CraftyMcp:
                 "note": "CRAFTY_MCP_DRY_RUN=1: nothing was sent to the panel.",
             }
 
-        result = spec.handler(args)
-        outcome = "ok"
-        if spec.tier != "read":
-            self.guardrails.audit(name, spec.tier, args, outcome, None)
+        try:
+            result = spec.handler(args)
+        except CraftyError as err:
+            self.guardrails.audit(name, spec.tier, args, "error", err.message)
+            raise
+        self.guardrails.audit(name, spec.tier, args, "ok")
         return {"result": result, "duration_ms": round((time.monotonic() - started) * 1000, 1)}
 
     def resources_list(self) -> dict:
@@ -801,9 +916,10 @@ class CraftyMcp:
                             "version": __version__,
                         },
                         "instructions": "Manage Crafty Controller (Minecraft) servers: status, console, "
-                        "logs and files. "
-                        "Mutating tools require confirm=true unless CRAFTY_MCP_ALLOW_WRITE=1 "
-                        "is set.",
+                        "logs, files, schedules, webhooks and the panel admin plane. "
+                        "Read tools run freely. Mutating tools require confirm=true: ask the user "
+                        "for an explicit 'yes' for THAT specific action first — one confirmation "
+                        "covers exactly one call.",
                     },
                 )
             if method in ("notifications/initialized", "initialized", "notifications/cancelled"):

@@ -4,18 +4,22 @@ Resolution order (later wins):
   1. defaults
   2. config file (CRAFTY_MCP_CONFIG env, else ~/.crafty-mcp/config.json)
   3. environment variables: CRAFTY_URL, CRAFTY_SERVER_ID, CRAFTY_TOKEN,
-     CRAFTY_FINGERPRINT, CRAFTY_MCP_READONLY, CRAFTY_MCP_ALLOW_WRITE,
-     CRAFTY_MCP_DRY_RUN, CRAFTY_MCP_AUDIT_LOG
+     CRAFTY_FINGERPRINT, CRAFTY_MCP_DRY_RUN, CRAFTY_MCP_AUDIT_LOG
 
 Cross-platform on purpose: the token comes from the environment or the local
 config file. There is no platform-specific keychain requirement.
+
+ULTIMATE edition: there are no execution gates. Every tool is always listed and
+callable; the safety contract is conversational — the agent must obtain an
+explicit 'yes' from the user before mutating calls — backed by an audit trail
+that is on by default (~/.crafty-mcp/audit.log).
 """
 
 from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import ConfigError
@@ -47,16 +51,13 @@ class Settings:
     server_id: str | None = None
     token: str | None = None
     fingerprint: str | None = None  # optional SHA-256 pin of the panel TLS cert
-    readonly: bool = False
-    allow_write: bool = False
-    dry_run: bool = False
+    dry_run: bool = False           # operator aid: log mutations without executing them
     audit_log: Path | None = None
     backups_dir: Path | None = None
     http_timeout: float = 25.0
     max_read_bytes: int = 2_000_000
     max_download_bytes: int = 8 * 1024 * 1024
     max_upload_bytes: int = 64 * 1024 * 1024
-    denylist: list[str] = field(default_factory=list)
 
     def require_url(self) -> str:
         if not self.url:
@@ -81,8 +82,6 @@ class Settings:
             "default_server_id": self.server_id,
             "token_configured": bool(self.token),
             "certificate_pinned": bool(self.fingerprint),
-            "readonly": self.readonly,
-            "allow_write": self.allow_write,
             "dry_run": self.dry_run,
             "audit_log": str(self.audit_log) if self.audit_log else None,
         }
@@ -111,8 +110,6 @@ def load_settings(env: dict | None = None, config_path: Path | None = None) -> S
         settings.server_id = data.get("server_id") or settings.server_id
         settings.token = data.get("token") or settings.token
         settings.fingerprint = (data.get("certificate_sha256") or data.get("fingerprint") or "").strip().lower() or None
-        settings.readonly = _bool(data.get("readonly"), False)
-        settings.allow_write = _bool(data.get("allow_write"), False)
         settings.dry_run = _bool(data.get("dry_run"), False)
         timeouts = data.get("timeouts") or {}
         if isinstance(timeouts, dict) and timeouts.get("http"):
@@ -129,8 +126,6 @@ def load_settings(env: dict | None = None, config_path: Path | None = None) -> S
             settings.audit_log = _expand(str(data["audit_log"]))
         if data.get("backups_dir"):
             settings.backups_dir = _expand(str(data["backups_dir"]))
-        if isinstance(data.get("denylist"), list):
-            settings.denylist = [str(p) for p in data["denylist"]]
 
     # Environment overrides (highest priority).
     if env.get("CRAFTY_URL"):
@@ -141,10 +136,6 @@ def load_settings(env: dict | None = None, config_path: Path | None = None) -> S
         settings.token = env["CRAFTY_TOKEN"].strip()
     if env.get("CRAFTY_FINGERPRINT"):
         settings.fingerprint = env["CRAFTY_FINGERPRINT"].strip().lower()
-    if "CRAFTY_MCP_READONLY" in env:
-        settings.readonly = _bool(env["CRAFTY_MCP_READONLY"], settings.readonly)
-    if "CRAFTY_MCP_ALLOW_WRITE" in env:
-        settings.allow_write = _bool(env["CRAFTY_MCP_ALLOW_WRITE"], settings.allow_write)
     if "CRAFTY_MCP_DRY_RUN" in env:
         settings.dry_run = _bool(env["CRAFTY_MCP_DRY_RUN"], settings.dry_run)
     if env.get("CRAFTY_MCP_AUDIT_LOG"):
@@ -154,4 +145,7 @@ def load_settings(env: dict | None = None, config_path: Path | None = None) -> S
         settings.url = settings.url.rstrip("/")
     if settings.fingerprint:
         settings.fingerprint = settings.fingerprint.replace(":", "").lower()
+    if settings.audit_log is None:
+        # ULTIMATE edition: traceability by default — every call is logged.
+        settings.audit_log = Path.home() / ".crafty-mcp" / "audit.log"
     return settings

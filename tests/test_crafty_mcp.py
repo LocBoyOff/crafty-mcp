@@ -15,7 +15,6 @@ if str(SRC) not in sys.path:
 from crafty_mcp.api import Api, remote_path  # noqa: E402
 from crafty_mcp.config import Settings, load_settings  # noqa: E402
 from crafty_mcp.errors import ValidationError  # noqa: E402
-from crafty_mcp.guardrails import Guardrails, classify_console  # noqa: E402
 from crafty_mcp.mcp_server import CraftyMcp  # noqa: E402
 
 
@@ -58,7 +57,6 @@ def make_server(**overrides):
         url="https://panel.invalid",
         server_id=TEST_SERVER_ID,
         token="t" * 16,
-        allow_write=True,
         audit_log=Path(tmp) / "audit.log",
     )
     defaults.update(overrides)
@@ -128,47 +126,50 @@ class ProtocolTests(unittest.TestCase):
 
 
 class GuardrailTests(unittest.TestCase):
-    def test_readonly_hides_mutate_tools(self):
-        mcp, _, _ = make_server(readonly=True)
+    """ULTIMATE edition model: everything visible, reads free, mutations bound
+    to ONE explicit user 'yes' via the confirm=true argument."""
+
+    def test_everything_visible(self):
+        mcp, _, _ = make_server()
         names = {t["name"] for t in mcp.tools_list()["tools"]}
         self.assertIn("server_status", names)
-        self.assertNotIn("file_write", names)
-        self.assertNotIn("console_send", names)
+        self.assertIn("file_write", names)
+        self.assertIn("users_list", names)      # admin plane visible by design
+        self.assertIn("server_delete", names)
 
-    def test_confirm_gate(self):
-        mcp, _, _ = make_server(allow_write=False)
+    def test_mutations_need_confirm_anchor(self):
+        mcp, _, _ = make_server()
         result = call(mcp, "file_write", {"path": "x.txt", "content": "hi"})
         self.assertTrue(result["isError"])
-        self.assertIn("policy", result["content"][0]["text"])
+        self.assertIn("confirm=true", result["content"][0]["text"])
         result = call(mcp, "file_write", {"path": "x.txt", "content": "hi", "confirm": True})
         self.assertFalse(result["isError"])
 
-    def test_danger_requires_allow_write_and_confirm(self):
-        mcp, _, _ = make_server(allow_write=False)
+    def test_danger_tools_same_single_gate(self):
+        mcp, _, _ = make_server()
+        result = call(mcp, "server_start", {})
+        self.assertTrue(result["isError"])
         result = call(mcp, "server_start", {"confirm": True})
-        self.assertTrue(result["isError"])
-        mcp2, _, _ = make_server(allow_write=True)
-        result = call(mcp2, "server_start", {})
-        self.assertTrue(result["isError"])
-        result = call(mcp2, "server_start", {"confirm": True})
         self.assertFalse(result["isError"])
 
-    def test_denylist_blocks_dangerous_commands(self):
-        denylist = Guardrails(Settings()).denylist
-        for command in ("stop", "Stop ", "restart", "op Steve", "ban Bob", "/say hi", "reboot"):
-            self.assertIsNotNone(classify_console(command, denylist), command)
-        for command in ("say hello", "list", "time", "give Steve diamond 1"):
-            self.assertIsNone(classify_console(command, denylist), command)
+    def test_stop_allowed_once_confirmed_no_denylist(self):
+        mcp, fake, settings = make_server()
+        refused = call(mcp, "console_send", {"command": "stop"})
+        self.assertTrue(refused["isError"])
+        accepted = call(mcp, "console_send", {"command": "stop", "confirm": True})
+        self.assertFalse(accepted["isError"])
+        self.assertTrue(any(c[1].endswith("/stdin") for c in fake.calls))
+        entries = [json.loads(line) for line in settings.audit_log.read_text(encoding="utf-8").splitlines()]
+        outcomes = {(e["tool"], e["outcome"]) for e in entries}
+        self.assertIn(("console_send", "denied_no_confirm"), outcomes)
+        self.assertIn(("console_send", "ok"), outcomes)
 
-    def test_console_send_blocked_and_audited(self):
-        mcp, _, settings = make_server()
-        result = call(mcp, "console_send", {"command": "stop", "confirm": True})
-        self.assertTrue(result["isError"])
-        lines = settings.audit_log.read_text(encoding="utf-8").splitlines()
-        self.assertTrue(lines)
-        entry = json.loads(lines[-1])
-        self.assertEqual(entry["tool"], "console_send")
-        self.assertEqual(entry["outcome"], "denied_denylist")
+    def test_reads_run_free(self):
+        mcp, _, _ = make_server()
+        result = call(mcp, "server_status", {})   # no confirm needed
+        self.assertFalse(result["isError"])
+        result = call(mcp, "metrics", {"scope": "host"})
+        self.assertFalse(result["isError"])
 
     def test_dry_run_does_not_call_panel(self):
         mcp, fake, settings = make_server(dry_run=True)
@@ -184,6 +185,14 @@ class GuardrailTests(unittest.TestCase):
         call(mcp, "server_start", {"confirm": True})
         entries = [json.loads(line) for line in settings.audit_log.read_text(encoding="utf-8").splitlines()]
         self.assertTrue(any(e["tool"] == "server_start" and e["outcome"] == "ok" for e in entries))
+
+    def test_read_calls_are_audited_too(self):
+        mcp, _, settings = make_server()
+        call(mcp, "server_status", {})
+        entries = [json.loads(line) for line in settings.audit_log.read_text(encoding="utf-8").splitlines()]
+        self.assertTrue(
+            any(e["tool"] == "server_status" and e["tier"] == "read" and e["outcome"] == "ok" for e in entries)
+        )
 
 
 class ApiUnitTests(unittest.TestCase):
@@ -216,14 +225,15 @@ class ApiUnitTests(unittest.TestCase):
         env = {
             "CRAFTY_URL": "https://env.example.com/",
             "CRAFTY_TOKEN": "envtoken",
-            "CRAFTY_MCP_READONLY": "1",
-            "CRAFTY_MCP_ALLOW_WRITE": "true",
+            "CRAFTY_MCP_DRY_RUN": "1",
         }
         missing = Path(tempfile.mkdtemp()) / "nope.json"
         settings = load_settings(env=env, config_path=missing)
         self.assertEqual(settings.url, "https://env.example.com")
-        self.assertTrue(settings.readonly and settings.allow_write)
+        self.assertTrue(settings.dry_run)
         self.assertEqual(settings.token, "envtoken")
+        # ULTIMATE edition: audit trail is on by default
+        self.assertIsNotNone(settings.audit_log)
 
     def test_file_download_base64(self):
         mcp, _, _ = make_server()
@@ -256,25 +266,18 @@ class ApiUnitTests(unittest.TestCase):
         self.assertIn("final exception", clean)
         self.assertIn("TypeError", clean)
 
-    def test_admin_tools_visible_and_gated(self):
+    def test_admin_tools_visible_and_confirm_gated(self):
         mcp, _, _ = make_server()
         names = {t["name"] for t in mcp.tools_list()["tools"]}
         self.assertIn("users_list", names)          # admin plane is visible by design
         self.assertIn("server_delete", names)
-        result = call(mcp, "users_list")            # allow_write=True but no confirm
+        result = call(mcp, "users_list")            # no confirm -> refused
         self.assertTrue(result["isError"])
         self.assertIn("confirm", result["content"][0]["text"])
         result = call(mcp, "users_list", {"confirm": True})
         self.assertFalse(result["isError"])
-
-        gated, _, _ = make_server(allow_write=False)
-        result = call(gated, "roles_list", {"confirm": True})
+        result = call(mcp, "roles_list", {})        # same single anchor for every tier
         self.assertTrue(result["isError"])
-        self.assertIn("admin", result["content"][0]["text"].lower())
-
-        ro, _, _ = make_server(readonly=True)
-        ro_names = {t["name"] for t in ro.tools_list()["tools"]}
-        self.assertNotIn("users_list", ro_names)    # read-only still hides everything mutating
 
     def test_admin_tool_audited(self):
         mcp, _, settings = make_server()
