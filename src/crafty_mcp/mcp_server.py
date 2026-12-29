@@ -398,6 +398,24 @@ class CraftyMcp:
         )
         self._register(
             ToolSpec(
+                "task_update",
+                "Modify fields of an existing scheduled task (PATCH /tasks/{TaskID}). Allowed fields: "
+                "name, enabled, action, action_id, interval, interval_type, start_time, command, "
+                "one_time, cron_string, parent, delay. Unknown fields are rejected.",
+                _schema({
+                    "task_id": {"type": "string"},
+                    "fields": {"type": "object", "description": "Subset of allowed task fields to change."},
+                    "confirm": CONFIRM_PROP,
+                    **self._server_props(),
+                }, ["task_id", "fields"]),
+                MUTATING,
+                "write",
+                lambda args: api.task_update(args["task_id"], args.get("fields") or {},
+                                             server_id=args.get("server_id")),
+            )
+        )
+        self._register(
+            ToolSpec(
                 "task_delete",
                 "Delete a scheduled task by its id (see tasks_list).",
                 _schema({"task_id": {"type": "string"}, "confirm": CONFIRM_PROP, **self._server_props()}, ["task_id"]),

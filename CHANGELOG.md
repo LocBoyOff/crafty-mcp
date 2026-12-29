@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.2 — full API coverage audit
+
+- New tool `task_update` (PATCH `/tasks/{TaskID}`) with a field whitelist mirroring the
+  upstream patch schema; closes the last genuinely useful gap in the public spec coverage.
+- `docs/api-map.md`: complete coverage matrix — all 26 spec paths / 47 operations audited
+  against the live panel and upstream source, each marked implemented / graceful-stub /
+  deliberately excluded with the reason. Plus the undocumented file-manager API (full).
+- Shared cron validation helper; tests for the update whitelist and cron checks.
+
 ## v0.2.1 — upstream task-listing stub handled gracefully
 
 - `tasks_list`: some Crafty builds ship an unimplemented listing handler (`get()` stub with a

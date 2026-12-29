@@ -375,6 +375,17 @@ class Api:
 
     # -- tasks -------------------------------------------------------------------------
 
+    TASK_PATCH_FIELDS = (
+        "name", "enabled", "action", "action_id", "interval", "interval_type",
+        "start_time", "command", "one_time", "cron_string", "parent", "delay",
+    )
+
+    @staticmethod
+    def _check_cron(cron_string: str) -> None:
+        parts = str(cron_string).split()
+        if not 5 <= len(parts) <= 6:
+            raise ValidationError("cron_string must have 5 or 6 whitespace-separated fields")
+
     def tasks_list(self, server_id: str | None = None) -> dict:
         try:
             result = self._transport().request("GET", self._base(server_id) + "/tasks")
@@ -384,13 +395,32 @@ class Api:
                     "This Crafty build does not implement task listing — its API handler is an "
                     "upstream stub ('TODO: create and read') that always answers HTTP 500."
                 )
-                friendly.hint = ("Single-task operations do work: task_create (POST /tasks), "
-                                 "task_delete and PATCH /tasks/{TaskID}. View existing schedules "
+                friendly.hint = ("Single-task operations do work: task_create (POST /tasks), task_update "
+                                 "(PATCH /tasks/{TaskID}) and task_delete. View existing schedules "
                                  "in the panel UI.")
                 raise friendly from None
             raise
         data = result.get("data", result) if isinstance(result, dict) else result
         return {"tasks": data}
+
+    def task_update(self, task_id: str, fields: dict, server_id: str | None = None) -> dict:
+        tid = str(task_id).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", tid):
+            raise ValidationError("task_id looks malformed")
+        given = fields if isinstance(fields, dict) else {}
+        clean = {k: v for k, v in given.items() if k in self.TASK_PATCH_FIELDS}
+        rejected = sorted(set(given) - set(self.TASK_PATCH_FIELDS))
+        if not clean:
+            raise ValidationError(f"No patchable fields given; allowed: {list(self.TASK_PATCH_FIELDS)}")
+        if clean.get("cron_string"):
+            self._check_cron(clean["cron_string"])
+        result = self._transport().request(
+            "PATCH", f"{self._base(server_id)}/tasks/{tid}", json_body=clean
+        )
+        out = {"updated_task_id": tid, "patched": sorted(clean), "response": result}
+        if rejected:
+            out["rejected_fields"] = rejected
+        return out
 
     def task_create(
         self,
@@ -411,9 +441,7 @@ class Api:
         if not action or not isinstance(action, str):
             raise ValidationError("Task action is required (e.g. custom_command, restart, broadcast)")
         if cron_string:
-            parts = cron_string.split()
-            if not 5 <= len(parts) <= 6:
-                raise ValidationError("cron_string must have 5 or 6 whitespace-separated fields")
+            self._check_cron(cron_string)
         body = {
             "name": name,
             "enabled": bool(enabled),

@@ -48,8 +48,42 @@ Caveats discovered in practice:
 - upload header values must be Latin-1 safe (non-ASCII names need rename afterwards);
 - upload never overwrites implicitly.
 
-## Not exposed by crafty-mcp (deliberately)
+## Coverage matrix vs the official OpenAPI spec (audited December 2026)
 
-- auth/login, token invalidation, user/role management, webhooks, announcements,
-  crafty config patching, server deletion, cloning, `update_executable`: these widen the
-  blast radius beyond what an AI agent needs. Use the panel UI or a dedicated script.
+The public spec defines 26 paths / 47 method-operations. Status of each:
+
+| Operation | Status in crafty-mcp |
+|---|---|
+| GET `/servers` | ✅ tool `server_list` |
+| POST `/servers` | ❌ deliberate — creating servers is an admin action with a large blast radius; use the panel UI |
+| GET `/servers/{serverID}` | ✅ tool `server_get` |
+| PATCH `/servers/{serverID}` | ⚠️ tool `server_patch`, whitelisted fields only (`server_name`); any other field is rejected |
+| DELETE `/servers/{serverID}` | ❌ deliberate — irreversible destruction of a server |
+| POST `/servers/{serverID}/action/{action}` | ✅ tools `server_start/stop/restart/kill/backup` (5 actions). ❌ deliberately not exposed: `clone_server` (spawns resources), `update_executable` (replaces the server jar — supply-chain risk) |
+| POST `/servers/{serverID}/stdin` | ✅ tool `console_send` (+ denylist + audit) |
+| GET `/servers/{serverID}/stats` | ✅ tool `server_status` |
+| GET `/servers/{serverID}/logs` | ✅ tool `logs_tail` |
+| GET `/servers/{serverID}/public` | ❌ deliberate — public status-page data, no value for agents |
+| GET `/servers/{serverID}/users` | ❌ deliberate — user-management plane |
+| POST `/servers/{serverID}/tasks` | ✅ tool `task_create` |
+| GET `/servers/{serverID}/tasks` | ⚠️ upstream stub (always HTTP 500); tool detects it and explains instead of dumping the traceback |
+| PATCH `/servers/{serverID}/tasks/{TaskID}` | ✅ tool `task_update` (field whitelist mirrors the upstream patch schema) |
+| DELETE `/servers/{serverID}/tasks/{TaskID}` | ✅ tool `task_delete` |
+| POST `/servers/{serverID}/tasks/{TaskID}/run` | ❌ deliberate — exists upstream but is not in the public spec; manually triggering tasks is too dangerous for agents |
+| GET+POST `/servers/{serverID}/webhook`, GET+PATCH+DELETE `/server/{serverID}/webhook/{webhookID}` | ❌ deliberate — webhook/notification administration (note the singular `server` typo in the upstream spec path) |
+| POST `/auth/login`, POST `/auth/invalidate_tokens` | ❌ deliberate — crafty-mcp authenticates with a pre-created API key from env/config; no interactive login flow |
+| GET `/crafty/check` | ❌ not needed — returns bare `{"status":"ok"}`, already covered by `--probe` |
+| GET+PATCH `/crafty/config`, `/crafty/config/customize` | ❌ deliberate — panel-wide configuration; one bad PATCH affects every server on the panel |
+| GET+POST `/crafty/announcements`, GET `/crafty/resetPass` | ❌ deliberate — panel maintenance/admin plane |
+| GET+POST `/roles`, GET+PATCH+DELETE `/roles/{roleID}`, `/roles/{roleID}/servers`, `/roles/{roleID}/users` | ❌ deliberate — role administration |
+| GET+POST `/users`, GET+PATCH+DELETE `/users/{userID}`, `/users/{userID}/permissions`, `/users/{userID}/pfp`, `/users/{userID}/public` | ❌ deliberate — user administration |
+| GET `/metrics`, `/metrics/host`, `/metrics/servers/{serverID}` | ❌ deliberate — Prometheus text exposition outside `/api/v2/` (would need a guard exception + text parser); the same CPU/memory numbers are available as JSON via `server_status` |
+
+Plus the **undocumented file-manager API** (verified live, see table above): fully implemented
+— list, read (paginated/base64), write (verified + backup), create, rename, move, copy,
+delete, upload, download.
+
+Summary: every operation an agent plausibly needs for managing game servers is implemented;
+the remaining ones are user/role/panel/webhook/metrics administration that is intentionally
+left out to keep the agent's blast radius small. The exclusion list above is the contract —
+if a future release needs one of them, add it explicitly with its own guard tier.

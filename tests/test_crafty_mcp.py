@@ -275,6 +275,25 @@ class ApiUnitTests(unittest.TestCase):
         self.assertIn("does not implement task listing", ctx.exception.message)
         self.assertIsNotNone(ctx.exception.hint)
 
+    def test_task_update_whitelist_and_cron(self):
+        from crafty_mcp.errors import ValidationError
+
+        mcp, fake, _ = make_server()
+        api = mcp.api
+        result = api.task_update("42", {"enabled": False, "command": "say hi", "bogus_field": 1})
+        patches = [c for c in fake.calls if c[0] == "PATCH" and c[1].endswith("/tasks/42")]
+        self.assertEqual(len(patches), 1)
+        sent = patches[0][2]
+        self.assertEqual(set(sent), {"enabled", "command"})
+        self.assertEqual(result["rejected_fields"], ["bogus_field"])
+
+        with self.assertRaises(ValidationError):
+            api.task_update("42", {"cron_string": "not a cron"})
+        with self.assertRaises(ValidationError):
+            api.task_update("42", {})
+        with self.assertRaises(ValidationError):
+            api.task_update("../etc", {"enabled": True})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
