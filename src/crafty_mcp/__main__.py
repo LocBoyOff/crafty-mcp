@@ -221,6 +221,14 @@ def cmd_selftest() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     _reconfigure_streams()
+    argv = list(sys.argv[1:] if argv is None else argv)
+
+    # Sub-command form for agents: crafty-mcp setup --url ... --token-stdin ...
+    if argv and argv[0] == "setup":
+        from .setup_cmd import cmd_setup
+
+        return cmd_setup(argv[1:])
+
     parser = argparse.ArgumentParser(prog="crafty-mcp", description=__doc__)
     parser.add_argument("--config", help="path to config JSON (default: ~/.crafty-mcp/config.json)")
     parser.add_argument("--readonly", action="store_true", help="force read-only mode")

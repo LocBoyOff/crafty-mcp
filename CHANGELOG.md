@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.0 — agent-driven installation
+
+- New `crafty-mcp setup` command built for AI agents: validates the URL/key, pins the TLS
+  certificate fingerprint (or verifies an operator-provided pin), auto-selects the default
+  server (with candidate list on ambiguity), writes `~/.crafty-mcp/config.json` and can
+  register the server into OpenCode / Claude Desktop / Codex / Claude Code (`--register all`).
+- Token is accepted via stdin (`--token-stdin`) so secrets never enter process listings;
+  stdout carries a single machine-readable JSON summary (ok/error/candidates/warnings/next_steps).
+- New `docs/AGENT_INSTALL.md`: complete recipe for agents to install and configure the
+  server when the user only pastes panel URL + API key into chat.
+- Offline unit tests for setup helpers (server selection, TOML block, JSON merge with backup).
+
 ## v0.1.0 — first public release
 
 - MCP stdio server (JSON-RPC 2.0, newline-delimited) implementing `initialize`, `ping`,

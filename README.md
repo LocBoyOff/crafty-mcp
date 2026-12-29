@@ -17,6 +17,20 @@ server files, with built-in guardrails.
 
 ## Quick start
 
+**Humans:** create an API key in the panel, then run one command and answer its prompts:
+
+```bash
+crafty-mcp setup --url https://panel.example.com --token-stdin --register all
+```
+
+**AI agents:** this project is designed to be installed *by an agent* on the user's
+behalf — when the user pastes the panel URL and API key into chat, follow
+[`docs/AGENT_INSTALL.md`](docs/AGENT_INSTALL.md). It is a step-by-step recipe with the
+exact commands, the JSON contract of `crafty-mcp setup`, verification steps and security
+rules (never put the key in argv, logs or commits).
+
+Manual route (no setup command):
+
 ```bash
 git clone https://github.com/<you>/crafty-mcp && cd crafty-mcp
 export PYTHONPATH=src
