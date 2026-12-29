@@ -127,13 +127,15 @@ Read tools (always available):
 | `files_ls` | directory listing inside server files |
 | `file_read` | paginated text/binary-safe read (`offset`, `max_bytes`, base64) |
 | `tasks_list` | scheduled tasks |
+| `webhook_list` | configured webhooks (event notifications) |
 | `file_download` | fetch a file as base64 (size-capped) |
 | `crafty_info` | version + policy summary (no secrets) |
 
 Write tools (need `confirm: true` in the call, or `CRAFTY_MCP_ALLOW_WRITE=1`):
 `file_write` (verified write + local backup), `file_make_directory`, `files_move`,
 `files_copy`, `file_rename`, `file_upload` (no implicit overwrite), `task_create`,
-`task_delete`.
+`task_update`, `task_delete`, `webhook_create`, `webhook_update`, `webhook_delete`
+(webhook URLs may embed secret tokens — responses echo only scheme+host).
 
 Danger tools (need `CRAFTY_MCP_ALLOW_WRITE=1` **and** `confirm: true`):
 `console_send`, `server_start`, `server_stop`, `server_restart`, `server_kill`,

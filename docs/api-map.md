@@ -70,7 +70,8 @@ The public spec defines 26 paths / 47 method-operations. Status of each:
 | PATCH `/servers/{serverID}/tasks/{TaskID}` | ✅ tool `task_update` (field whitelist mirrors the upstream patch schema) |
 | DELETE `/servers/{serverID}/tasks/{TaskID}` | ✅ tool `task_delete` |
 | POST `/servers/{serverID}/tasks/{TaskID}/run` | ❌ deliberate — exists upstream but is not in the public spec; manually triggering tasks is too dangerous for agents |
-| GET+POST `/servers/{serverID}/webhook`, GET+PATCH+DELETE `/server/{serverID}/webhook/{webhookID}` | ❌ deliberate — webhook/notification administration (note the singular `server` typo in the upstream spec path) |
+| GET+POST `/servers/{serverID}/webhook` | ✅ tools `webhook_list` / `webhook_create` (client-side schema pre-validation; webhook URLs may embed secret tokens, so responses echo only scheme+host) |
+| PATCH+DELETE+GET `/servers/{serverID}/webhook/{webhookID}` | ✅ tools `webhook_update` / `webhook_delete`. NOTE: the public spec prints these paths with a singular `/server/...` prefix — that route does not exist (verified 404); the real routes use the plural `/servers/...` like everything else |
 | POST `/auth/login`, POST `/auth/invalidate_tokens` | ❌ deliberate — crafty-mcp authenticates with a pre-created API key from env/config; no interactive login flow |
 | GET `/crafty/check` | ❌ not needed — returns bare `{"status":"ok"}`, already covered by `--probe` |
 | GET+PATCH `/crafty/config`, `/crafty/config/customize` | ❌ deliberate — panel-wide configuration; one bad PATCH affects every server on the panel |
@@ -84,6 +85,6 @@ Plus the **undocumented file-manager API** (verified live, see table above): ful
 delete, upload, download.
 
 Summary: every operation an agent plausibly needs for managing game servers is implemented;
-the remaining ones are user/role/panel/webhook/metrics administration that is intentionally
-left out to keep the agent's blast radius small. The exclusion list above is the contract —
-if a future release needs one of them, add it explicitly with its own guard tier.
+the remaining ones are user/role/panel/metrics administration that is intentionally left out
+to keep the agent's blast radius small. The exclusion list above is the contract — if a future
+release needs one of them, add it explicitly with its own guard tier.

@@ -465,3 +465,92 @@ class Api:
             raise ValidationError("task_id looks malformed")
         result = self._transport().request("DELETE", f"{self._base(server_id)}/tasks/{tid}")
         return {"deleted_task_id": tid, "response": result}
+
+    # -- webhooks ---------------------------------------------------------------------
+
+    WEBHOOK_PROVIDERS = ("Discord", "Mattermost", "Slack", "Teams")
+    WEBHOOK_FIELDS = ("webhook_type", "name", "url", "bot_name", "trigger", "body", "color", "enabled")
+
+    @staticmethod
+    def _validate_webhook_url(url) -> None:
+        if not isinstance(url, str) or not url.strip():
+            raise ValidationError("Webhook url must be a non-empty string")
+        if not re.fullmatch(r"https?://[A-Za-z0-9._-]+(:\d{1,5})?(/[^\s]*)?", url.strip()):
+            raise ValidationError("Webhook url must look like https://host[:port][/path]")
+
+    @staticmethod
+    def _mask_url(url: str) -> str:
+        """Webhook URLs often embed secret tokens (e.g. chat-platform hooks).
+        Never echo more than scheme+host into tool output or logs."""
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(url)
+        host = f"{parsed.scheme}://{parsed.hostname}" if parsed.hostname else "<invalid url>"
+        return host + ("/..." if parsed.path else "")
+
+    def webhooks_list(self, server_id: str | None = None) -> dict:
+        result = self._transport().request("GET", self._base(server_id) + "/webhook")
+        data = result.get("data", result) if isinstance(result, dict) else result
+        return {"webhooks": data}
+
+    def webhook_create(self, *, webhook_type: str, name: str, url: str, bot_name: str = "",
+                       trigger: list | None = None, body: str = "", color: str = "#005cd1",
+                       enabled: bool = True, server_id: str | None = None) -> dict:
+        if webhook_type not in self.WEBHOOK_PROVIDERS:
+            raise ValidationError(f"webhook_type must be one of {list(self.WEBHOOK_PROVIDERS)}")
+        if not isinstance(name, str) or not name.strip() or len(name) > 200:
+            raise ValidationError("Webhook name must be a non-empty string up to 200 chars")
+        self._validate_webhook_url(url)
+        if trigger is not None and (not isinstance(trigger, list) or any(not isinstance(t, str) for t in trigger)):
+            raise ValidationError("trigger must be a list of event-name strings")
+        if not isinstance(body, str):
+            raise ValidationError("body template must be a string")
+        payload = {
+            "webhook_type": webhook_type,
+            "name": name.strip(),
+            "url": url.strip(),
+            "bot_name": str(bot_name or ""),
+            "trigger": trigger if trigger is not None else [],
+            "body": body,
+            "color": str(color),
+            "enabled": bool(enabled),
+        }
+        result = self._transport().request("POST", self._base(server_id) + "/webhook", json_body=payload)
+        return {
+            "created": payload["name"],
+            "provider": webhook_type,
+            "url_host": self._mask_url(payload["url"]),  # never echo the full URL (may contain a token)
+            "response": result,
+        }
+
+    def webhook_update(self, webhook_id: str, fields: dict, server_id: str | None = None) -> dict:
+        wid = str(webhook_id).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", wid):
+            raise ValidationError("webhook_id looks malformed")
+        given = fields if isinstance(fields, dict) else {}
+        clean = {k: v for k, v in given.items() if k in self.WEBHOOK_FIELDS}
+        rejected = sorted(set(given) - set(self.WEBHOOK_FIELDS))
+        if not clean:
+            raise ValidationError(f"No patchable fields given; allowed: {list(self.WEBHOOK_FIELDS)}")
+        if "webhook_type" in clean and clean["webhook_type"] not in self.WEBHOOK_PROVIDERS:
+            raise ValidationError(f"webhook_type must be one of {list(self.WEBHOOK_PROVIDERS)}")
+        if "url" in clean:
+            self._validate_webhook_url(clean["url"])
+        result = self._transport().request(
+            "PATCH", f"{self._base(server_id)}/webhook/{wid}", json_body=clean
+        )
+        out = {"updated_webhook_id": wid, "patched": sorted(clean), "response": result}
+        if rejected:
+            out["rejected_fields"] = rejected
+        return out
+
+    def webhook_delete(self, webhook_id: str, server_id: str | None = None) -> dict:
+        wid = str(webhook_id).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", wid):
+            raise ValidationError("webhook_id looks malformed")
+        result = self._transport().request("DELETE", f"{self._base(server_id)}/webhook/{wid}")
+        return {
+            "deleted_webhook_id": wid,
+            "warning": "Event notifications for this webhook stop immediately.",
+            "response": result,
+        }

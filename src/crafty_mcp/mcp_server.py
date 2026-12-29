@@ -424,6 +424,72 @@ class CraftyMcp:
                 lambda args: api.task_delete(args["task_id"], server_id=args.get("server_id")),
             )
         )
+        self._register(
+            ToolSpec(
+                "webhook_list",
+                "List configured webhooks of a server (event notifications to Discord/Mattermost/Slack/Teams).",
+                _schema(self._server_props()),
+                READ_ONLY,
+                "read",
+                lambda args: api.webhooks_list(args.get("server_id")),
+            )
+        )
+        self._register(
+            ToolSpec(
+                "webhook_create",
+                "Create a webhook that sends server events to an external URL (Discord/Mattermost/Slack/Teams "
+                "providers, or custom via body template). URLs may embed secret tokens — responses echo only "
+                "scheme+host. trigger is a list of event names as used by the panel.",
+                _schema({
+                    "webhook_type": {"type": "string", "enum": ["Discord", "Mattermost", "Slack", "Teams"]},
+                    "name": {"type": "string"},
+                    "url": {"type": "string", "description": "Target https:// (or http://) endpoint."},
+                    "bot_name": {"type": "string", "default": ""},
+                    "trigger": {"type": "array", "items": {"type": "string"}},
+                    "body": {"type": "string", "description": "Message template rendered per event."},
+                    "color": {"type": "string", "default": "#005cd1"},
+                    "enabled": {"type": "boolean", "default": True},
+                    "confirm": CONFIRM_PROP,
+                    **self._server_props(),
+                }, ["webhook_type", "name", "url"]),
+                MUTATING,
+                "write",
+                lambda args: api.webhook_create(
+                    webhook_type=args["webhook_type"], name=args["name"], url=args["url"],
+                    bot_name=args.get("bot_name", ""), trigger=args.get("trigger"),
+                    body=args.get("body", ""), color=args.get("color", "#005cd1"),
+                    enabled=bool(args.get("enabled", True)), server_id=args.get("server_id"),
+                ),
+            )
+        )
+        self._register(
+            ToolSpec(
+                "webhook_update",
+                "Modify fields of an existing webhook. Allowed fields: webhook_type, name, url, bot_name, "
+                "trigger, body, color, enabled. Unknown fields are rejected.",
+                _schema({
+                    "webhook_id": {"type": "string"},
+                    "fields": {"type": "object", "description": "Subset of allowed webhook fields to change."},
+                    "confirm": CONFIRM_PROP,
+                    **self._server_props(),
+                }, ["webhook_id", "fields"]),
+                MUTATING,
+                "write",
+                lambda args: api.webhook_update(args["webhook_id"], args.get("fields") or {},
+                                                server_id=args.get("server_id")),
+            )
+        )
+        self._register(
+            ToolSpec(
+                "webhook_delete",
+                "Delete a webhook by its id; event notifications stop immediately.",
+                _schema({"webhook_id": {"type": "string"}, "confirm": CONFIRM_PROP, **self._server_props()},
+                        ["webhook_id"]),
+                DESTRUCTIVE,
+                "write",
+                lambda args: api.webhook_delete(args["webhook_id"], server_id=args.get("server_id")),
+            )
+        )
 
         # ---- danger tools ----
         self._register(

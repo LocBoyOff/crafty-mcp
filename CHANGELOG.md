@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.3.0 — webhook management
+
+- New tools `webhook_list`, `webhook_create`, `webhook_update`, `webhook_delete` covering the
+  Crafty webhooks API (event notifications for custom info panels / chat integrations), so
+  agents no longer need workarounds for notification setup.
+- Client-side pre-validation mirroring the upstream schema (providers Discord/Mattermost/Slack/Teams,
+  URL shape, trigger list) so agents get friendly errors instead of panel 400s; the panel's
+  `minProperties: 7` quirk is handled by always sending the full field set.
+- Secret hygiene: webhook URLs often embed channel tokens — create/update responses and audit
+  entries never contain the full URL (scheme+host only).
+- Verified live route discovery: real paths are plural `/servers/{id}/webhook[/{webhookId}]`;
+  the public spec's singular `/server/...` prefix 404s (documented in api-map.md).
+
 ## v0.2.2 — full API coverage audit
 
 - New tool `task_update` (PATCH `/tasks/{TaskID}`) with a field whitelist mirroring the

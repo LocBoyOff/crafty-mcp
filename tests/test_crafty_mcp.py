@@ -294,6 +294,41 @@ class ApiUnitTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             api.task_update("../etc", {"enabled": True})
 
+    def test_webhook_create_validation_and_masking(self):
+        from crafty_mcp.errors import ValidationError
+
+        mcp, fake, _ = make_server()
+        api = mcp.api
+        # bad provider / url are refused before touching the panel
+        with self.assertRaises(ValidationError):
+            api.webhook_create(webhook_type="Telegram", name="x", url="https://ok.example.com/hook")
+        with self.assertRaises(ValidationError):
+            api.webhook_create(webhook_type="Discord", name="x", url="ftp://nope")
+        result = api.webhook_create(webhook_type="Discord", name="alerts",
+                                    url="https://discord.example.com/api/webhooks/TOKEN/xyz")
+        posts = [c for c in fake.calls if c[0] == "POST" and c[1].endswith("/webhook")]
+        self.assertEqual(len(posts), 1)
+        sent = posts[0][2]
+        self.assertEqual(set(sent), set(api.WEBHOOK_FIELDS))  # full schema body (panel wants >=7 props)
+        self.assertNotIn("TOKEN", json.dumps(result))          # url token must not leak into output
+        self.assertIn("url_host", result)
+
+    def test_webhook_update_and_delete_routing(self):
+        from crafty_mcp.errors import ValidationError
+
+        mcp, fake, _ = make_server()
+        api = mcp.api
+        result = api.webhook_update("77", {"enabled": False, "nonsense": 1})
+        patches = [c for c in fake.calls if c[0] == "PATCH" and c[1].endswith("/webhook/77")]
+        self.assertEqual(len(patches), 1)
+        self.assertEqual(set(patches[0][2]), {"enabled"})
+        self.assertEqual(result["rejected_fields"], ["nonsense"])
+        with self.assertRaises(ValidationError):
+            api.webhook_update("../x", {"enabled": True})
+        api.webhook_delete("77")
+        deletes = [c for c in fake.calls if c[0] == "DELETE" and c[1].endswith("/webhook/77")]
+        self.assertEqual(len(deletes), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
