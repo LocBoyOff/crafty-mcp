@@ -1,0 +1,21 @@
+# Changelog
+
+## v0.1.0 — first public release
+
+- MCP stdio server (JSON-RPC 2.0, newline-delimited) implementing `initialize`, `ping`,
+  `tools/list`, `tools/call`, `resources/list`, `resources/read`; protocol versions
+  2024-11-05 / 2025-03-26 / 2025-06-18.
+- 9 read tools, 8 write tools, 8 danger tools over the Crafty panel API v2
+  (servers, stats, logs, console/stdin, actions, tasks, file manager).
+- Guardrails: read-only kill switch, confirm gates, configurable console denylist,
+  dry-run mode, append-only JSONL audit log.
+- Transport: HTTPS-only, system CA verification with optional SHA-256 certificate
+  pinning (fallback to pinned-but-unverified for private CAs), `/api/v2/` path guard,
+  CR/LF/# injection protection, response size caps.
+- Sanitized error taxonomy (auth/config/network/validation/policy/server) — no tokens,
+  host paths or stack traces leak into tool output.
+- Cross-platform configuration via env vars or `~/.crafty-mcp/config.json`.
+- Offline self-test (`python -m crafty_mcp --selftest`) and unit/protocol test suite;
+  GitHub Actions CI (lint + tests on py3.10–3.13).
+- Documentation: endpoint map incl. the undocumented file-manager API, client config
+  examples for OpenCode / Claude Code / Claude Desktop / Codex / Cursor.

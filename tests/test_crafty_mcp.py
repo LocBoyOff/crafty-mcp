@@ -1,0 +1,222 @@
+"""Offline tests for crafty-mcp. Run: python -m unittest discover -s tests -v"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from crafty_mcp.api import Api, remote_path  # noqa: E402
+from crafty_mcp.config import Settings, load_settings  # noqa: E402
+from crafty_mcp.errors import PolicyError, ValidationError  # noqa: E402
+from crafty_mcp.guardrails import Guardrails, classify_console  # noqa: E402
+from crafty_mcp.mcp_server import CraftyMcp  # noqa: E402
+
+
+class FakeTransport:
+    def __init__(self):
+        self.calls = []
+        self.written = None  # emulates the panel storing our last write
+
+    def request(self, method, path, *, json_body=None, raw_body=None, headers=None, **kw):
+        self.calls.append((method, path, json_body, raw_body))
+        if path == "/api/v2/servers":
+            return {"status": "ok", "data": [{"server_id": TEST_SERVER_ID, "server_name": "Fake"}]}
+        if path.endswith("/stats"):
+            return {"status": "ok", "data": {"running": True, "server_icon": "x"}}
+        if path.endswith("/logs"):
+            return {"status": "ok", "data": ["a", "b &amp; c", "d"]}
+        if path.endswith("/files") and method == "POST":
+            content = self.written if self.written is not None else "old text"
+            return {"status": "ok", "data": {"content": content, "attributes": {"modified_epoch": 7}}}
+        if path.endswith("/files") and method == "PATCH":
+            self.written = (json_body or {}).get("contents", "")
+            return {"status": "ok"}
+        if path.endswith("/stdin"):
+            return {"status": "ok"}
+        if path.endswith("/action/start_server"):
+            return {"status": "ok"}
+        return {"status": "ok", "data": {}}
+
+    def download(self, path, max_bytes):
+        self.calls.append(("DOWNLOAD", path))
+        return b"\x00\x01binary"
+
+
+TEST_SERVER_ID = "cafebabedeadbeef0000000000000000"
+
+
+def make_server(**overrides):
+    tmp = tempfile.mkdtemp()
+    defaults = dict(url="https://panel.invalid", server_id=TEST_SERVER_ID, token="t" * 16,
+                    allow_write=True, audit_log=Path(tmp) / "audit.log")
+    defaults.update(overrides)
+    settings = Settings(**defaults)
+    fake = FakeTransport()
+    api = Api(settings, transport_factory=lambda: fake)
+    return CraftyMcp(settings, api=api), fake, settings
+
+
+def call(mcp, tool, arguments=None, msg_id=1):
+    resp = mcp.handle_message({"jsonrpc": "2.0", "id": msg_id, "method": "tools/call",
+                               "params": {"name": tool, "arguments": arguments or {}}})
+    return resp["result"]
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_initialize_negotiation(self):
+        mcp, _, _ = make_server()
+        for version in ("2025-06-18", "2024-11-05"):
+            resp = mcp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                       "params": {"protocolVersion": version}})
+            self.assertEqual(resp["result"]["protocolVersion"], version)
+        resp = mcp.handle_message({"jsonrpc": "2.0", "id": 2, "method": "initialize",
+                                   "params": {"protocolVersion": "1996-01-01"}})
+        self.assertEqual(resp["result"]["protocolVersion"], "2025-06-18")
+
+    def test_unknown_method_and_notification(self):
+        mcp, _, _ = make_server()
+        resp = mcp.handle_message({"jsonrpc": "2.0", "id": 5, "method": "bogus/method"})
+        self.assertEqual(resp["error"]["code"], -32601)
+        self.assertIsNone(mcp.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+
+    def test_tools_have_schemas_and_annotations(self):
+        mcp, _, _ = make_server()
+        tools = mcp.tools_list()["tools"]
+        self.assertGreaterEqual(len(tools), 15)
+        for tool in tools:
+            self.assertTrue(tool["description"])
+            schema = tool["inputSchema"]
+            self.assertEqual(schema["type"], "object")
+            self.assertIn("additionalProperties", schema)
+            for key in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
+                self.assertIn(key, tool["annotations"])
+
+    def test_read_tool_roundtrip(self):
+        mcp, fake, _ = make_server()
+        result = call(mcp, "server_status")
+        self.assertFalse(result["isError"])
+        self.assertEqual(result["structuredContent"]["result"], {"running": True})
+        self.assertTrue(any(p.endswith("/stats") for _, p, *_ in [(c[0], c[1]) for c in fake.calls]))
+
+    def test_logs_unescape_and_filter(self):
+        mcp, _, _ = make_server()
+        result = call(mcp, "logs_tail", {"lines": 10})
+        self.assertEqual(result["structuredContent"]["result"]["lines"], ["a", "b & c", "d"])
+        result = call(mcp, "logs_tail", {"lines": 10, "filter": "^b"})
+        self.assertEqual(result["structuredContent"]["result"]["lines"], ["b & c"])
+
+    def test_invalid_regex_is_validation_error(self):
+        mcp, _, _ = make_server()
+        result = call(mcp, "logs_tail", {"lines": 10, "filter": "[invalid"})
+        self.assertTrue(result["isError"])
+        self.assertIn("validation", result["content"][0]["text"])
+
+
+class GuardrailTests(unittest.TestCase):
+    def test_readonly_hides_mutate_tools(self):
+        mcp, _, _ = make_server(readonly=True)
+        names = {t["name"] for t in mcp.tools_list()["tools"]}
+        self.assertIn("server_status", names)
+        self.assertNotIn("file_write", names)
+        self.assertNotIn("console_send", names)
+
+    def test_confirm_gate(self):
+        mcp, _, _ = make_server(allow_write=False)
+        result = call(mcp, "file_write", {"path": "x.txt", "content": "hi"})
+        self.assertTrue(result["isError"])
+        self.assertIn("policy", result["content"][0]["text"])
+        result = call(mcp, "file_write", {"path": "x.txt", "content": "hi", "confirm": True})
+        self.assertFalse(result["isError"])
+
+    def test_danger_requires_allow_write_and_confirm(self):
+        mcp, _, _ = make_server(allow_write=False)
+        result = call(mcp, "server_start", {"confirm": True})
+        self.assertTrue(result["isError"])
+        mcp2, _, _ = make_server(allow_write=True)
+        result = call(mcp2, "server_start", {})
+        self.assertTrue(result["isError"])
+        result = call(mcp2, "server_start", {"confirm": True})
+        self.assertFalse(result["isError"])
+
+    def test_denylist_blocks_dangerous_commands(self):
+        denylist = Guardrails(Settings()).denylist
+        for command in ("stop", "Stop ", "restart", "op Steve", "ban Bob", "/say hi", "reboot"):
+            self.assertIsNotNone(classify_console(command, denylist), command)
+        for command in ("say hello", "list", "time", "give Steve diamond 1"):
+            self.assertIsNone(classify_console(command, denylist), command)
+
+    def test_console_send_blocked_and_audited(self):
+        mcp, _, settings = make_server()
+        result = call(mcp, "console_send", {"command": "stop", "confirm": True})
+        self.assertTrue(result["isError"])
+        lines = settings.audit_log.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(lines)
+        entry = json.loads(lines[-1])
+        self.assertEqual(entry["tool"], "console_send")
+        self.assertEqual(entry["outcome"], "denied_denylist")
+
+    def test_dry_run_does_not_call_panel(self):
+        mcp, fake, settings = make_server(dry_run=True)
+        before = len(fake.calls)
+        result = call(mcp, "file_write", {"path": "x.txt", "content": "hi", "confirm": True})
+        self.assertTrue(result["structuredContent"]["dry_run"])
+        self.assertEqual(len(fake.calls), before)
+        audit = settings.audit_log.read_text(encoding="utf-8")
+        self.assertIn("dry_run", audit)
+
+    def test_audit_records_successful_mutate(self):
+        mcp, _, settings = make_server()
+        call(mcp, "server_start", {"confirm": True})
+        entries = [json.loads(line) for line in settings.audit_log.read_text(encoding="utf-8").splitlines()]
+        self.assertTrue(any(e["tool"] == "server_start" and e["outcome"] == "ok" for e in entries))
+
+
+class ApiUnitTests(unittest.TestCase):
+    def test_remote_path_traversal_refused(self):
+        for bad in ("../etc/passwd", "/absolute/path", "a\\b", "a\x00b", "./../../x"):
+            with self.assertRaises(ValidationError, msg=bad):
+                remote_path(bad)
+        self.assertEqual(remote_path("plugins/MyPlugin.jar"), "plugins/MyPlugin.jar")
+        self.assertEqual(remote_path(".", allow_root=True), ".")
+
+    def test_transport_path_guard(self):
+        from crafty_mcp.transport import Transport
+
+        t = Transport("https://panel.invalid", "token")
+        with self.assertRaises(ValidationError):
+            t._check_path("/api/../secret")
+        with self.assertRaises(ValidationError):
+            t._check_path("/api/v2/x\r\nInjection: 1")
+
+    def test_origin_validation(self):
+        from crafty_mcp.transport import split_origin
+
+        with self.assertRaises(Exception):
+            split_origin("http://panel.example.com")
+        with self.assertRaises(Exception):
+            split_origin("https://user:pass@panel.example.com")
+
+    def test_config_env_override(self):
+        env = {"CRAFTY_URL": "https://env.example.com/", "CRAFTY_TOKEN": "envtoken",
+               "CRAFTY_MCP_READONLY": "1", "CRAFTY_MCP_ALLOW_WRITE": "true"}
+        missing = Path(tempfile.mkdtemp()) / "nope.json"
+        settings = load_settings(env=env, config_path=missing)
+        self.assertEqual(settings.url, "https://env.example.com")
+        self.assertTrue(settings.readonly and settings.allow_write)
+        self.assertEqual(settings.token, "envtoken")
+
+    def test_file_download_base64(self):
+        mcp, _, _ = make_server()
+        result = call(mcp, "file_download", {"path": "plugins/x.jar"})
+        self.assertFalse(result["isError"])
+        self.assertEqual(result["structuredContent"]["result"]["bytes"], 8)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

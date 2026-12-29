@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crafty-mcp"
+version = "0.1.0"
+description = "Dependency-free MCP server for the Crafty Controller panel API v2 (Minecraft server management for AI agents)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+keywords = ["mcp", "crafty", "crafty-controller", "minecraft", "model-context-protocol"]
+authors = [{ name = "crafty-mcp contributors" }]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Topic :: Games/Entertainment",
+  "Typing :: Typed",
+]
+
+[project.scripts]
+crafty-mcp = "crafty_mcp.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/crafty-mcp/crafty-mcp"
+Documentation = "https://docs.craftycontrol.com/pages/developer-guide/api-reference/v2/"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+ignore = ["SIM105", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
