@@ -7,6 +7,7 @@ Usage:
   python -m crafty_mcp --pin-cert URL      print the SHA-256 fingerprint of a panel certificate
   python -m crafty_mcp --version           print package version
 """
+
 from __future__ import annotations
 
 import argparse
@@ -59,7 +60,6 @@ def cmd_pin_cert(url: str) -> int:
     import hashlib
     import http.client
     import ssl
-    from urllib.parse import urlsplit
 
     from .transport import split_origin
 
@@ -97,8 +97,9 @@ def cmd_probe(settings) -> int:
     api = Api(settings)
     servers = api.list_servers()
     names = [s.get("server_name") or s.get("server_id") for s in servers if isinstance(s, dict)]
-    print(json.dumps({"ok": True, "reachable": True, "server_count": len(servers), "servers": names},
-                     ensure_ascii=False))
+    print(
+        json.dumps({"ok": True, "reachable": True, "server_count": len(servers), "servers": names}, ensure_ascii=False)
+    )
     return 0
 
 
@@ -123,7 +124,10 @@ def cmd_selftest() -> int:
         def request(self, method, path, *, json_body=None, raw_body=None, headers=None, **kw):
             self.calls.append((method, path))
             if path == "/api/v2/servers":
-                return {"status": "ok", "data": [{"server_id": "cafebabedeadbeef0000000000000000", "server_name": "TestServer"}]}
+                return {
+                    "status": "ok",
+                    "data": [{"server_id": "cafebabedeadbeef0000000000000000", "server_name": "TestServer"}],
+                }
             if path.endswith("/stats"):
                 return {"status": "ok", "data": {"running": True, "online": True}}
             if path.endswith("/logs"):
@@ -131,7 +135,10 @@ def cmd_selftest() -> int:
             if path.endswith("/files"):
                 if method == "POST":
                     content = self.written if self.written is not None else "hello\r\nworld"
-                    return {"status": "ok", "data": {"content": content, "attributes": {"modified_epoch": 1, "size": 12}}}
+                    return {
+                        "status": "ok",
+                        "data": {"content": content, "attributes": {"modified_epoch": 1, "size": 12}},
+                    }
                 if method == "PATCH":
                     self.written = (json_body or {}).get("contents", "")
                     return {"status": "ok"}
@@ -149,41 +156,86 @@ def cmd_selftest() -> int:
     fake = FakeTransport()
     with tempfile.TemporaryDirectory() as tmp:
         audit_path = Path(tmp) / "audit.log"
-        settings = Settings(url="https://panel.invalid", server_id="cafebabedeadbeef0000000000000000",
-                            token="x" * 16, allow_write=True, audit_log=audit_path)
+        settings = Settings(
+            url="https://panel.invalid",
+            server_id="cafebabedeadbeef0000000000000000",
+            token="x" * 16,
+            allow_write=True,
+            audit_log=audit_path,
+        )
         mcp = CraftyMcp(settings, api=Api(settings, transport_factory=lambda: fake))
 
-        init = mcp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                                   "params": {"protocolVersion": "2025-06-18", "capabilities": {}}})
-        check("initialize handshake", init and init["result"]["protocolVersion"] == "2025-06-18"
-              and init["result"]["serverInfo"]["name"] == "crafty-mcp")
+        init = mcp.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18", "capabilities": {}},
+            }
+        )
+        check(
+            "initialize handshake",
+            init
+            and init["result"]["protocolVersion"] == "2025-06-18"
+            and init["result"]["serverInfo"]["name"] == "crafty-mcp",
+        )
 
         listing = mcp.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tools = {t["name"]: t for t in listing["result"]["tools"]}
         check("tools listed", len(tools) >= 15, f"only {len(tools)} tools")
-        check("every tool has description+schema+annotations",
-              all(t.get("description") and t.get("inputSchema") and t.get("annotations") for t in tools.values()))
+        check(
+            "every tool has description+schema+annotations",
+            all(t.get("description") and t.get("inputSchema") and t.get("annotations") for t in tools.values()),
+        )
 
-        status = mcp.handle_message({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                                     "params": {"name": "server_status", "arguments": {}}})
-        check("server_status call", status and not status["result"].get("isError")
-              and status["result"]["structuredContent"]["result"]["running"] is True)
+        status = mcp.handle_message(
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "server_status", "arguments": {}}}
+        )
+        check(
+            "server_status call",
+            status
+            and not status["result"].get("isError")
+            and status["result"]["structuredContent"]["result"]["running"] is True,
+        )
 
-        denied = mcp.handle_message({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
-                                     "params": {"name": "console_send", "arguments": {"command": "stop"}}})
+        denied = mcp.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "console_send", "arguments": {"command": "stop"}},
+            }
+        )
         check("denylist blocks 'stop'", denied and denied["result"].get("isError"))
 
-        blocked = mcp.handle_message({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
-                                      "params": {"name": "file_delete", "arguments": {"path": "world"}}})
+        blocked = mcp.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "file_delete", "arguments": {"path": "world"}},
+            }
+        )
         check("danger tool without confirm blocked", blocked and blocked["result"].get("isError"))
 
-        ok_write = mcp.handle_message({"jsonrpc": "2.0", "id": 6, "method": "tools/call",
-                                       "params": {"name": "file_write",
-                                                  "arguments": {"path": "test.txt", "content": "hi", "confirm": True}}})
+        ok_write = mcp.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {"name": "file_write", "arguments": {"path": "test.txt", "content": "hi", "confirm": True}},
+            }
+        )
         check("confirmed write passes gate", ok_write and not ok_write["result"].get("isError"))
 
-        logs = mcp.handle_message({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
-                                   "params": {"name": "logs_tail", "arguments": {"lines": 10}}})
+        logs = mcp.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {"name": "logs_tail", "arguments": {"lines": 10}},
+            }
+        )
         text = logs["result"]["structuredContent"]["result"]["lines"] if logs else []
         check("logs unescape", text == ["line1", "line2 & 3"], str(text))
 
@@ -195,18 +247,26 @@ def cmd_selftest() -> int:
         check("audit log recorded mutates/denials", len(audit_lines) >= 3, f"{len(audit_lines)} lines")
 
         # read-only mode hides mutate tools
-        ro_settings = Settings(url="https://panel.invalid", server_id="cafebabedeadbeef0000000000000000",
-                               token="x" * 16, readonly=True)
+        ro_settings = Settings(
+            url="https://panel.invalid", server_id="cafebabedeadbeef0000000000000000", token="x" * 16, readonly=True
+        )
         ro = CraftyMcp(ro_settings, api=Api(ro_settings, transport_factory=lambda: fake))
         ro_listing = ro.handle_message({"jsonrpc": "2.0", "id": 9, "method": "tools/list"})
         ro_names = {t["name"] for t in ro_listing["result"]["tools"]}
         check("readonly hides mutate tools", "file_write" not in ro_names and "server_status" in ro_names)
-        ro_call = ro.handle_message({"jsonrpc": "2.0", "id": 10, "method": "tools/call",
-                                     "params": {"name": "file_write", "arguments": {"path": "x", "content": "y"}}})
+        ro_call = ro.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {"name": "file_write", "arguments": {"path": "x", "content": "y"}},
+            }
+        )
         check("readonly rejects direct call", ro_call and ro_call["result"].get("isError"))
 
-        unknown = mcp.handle_message({"jsonrpc": "2.0", "id": 11, "method": "tools/call",
-                                      "params": {"name": "does_not_exist", "arguments": {}}})
+        unknown = mcp.handle_message(
+            {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "does_not_exist", "arguments": {}}}
+        )
         check("unknown tool -> error", unknown and "error" in unknown)
 
         ping = mcp.handle_message({"jsonrpc": "2.0", "id": 12, "method": "ping"})

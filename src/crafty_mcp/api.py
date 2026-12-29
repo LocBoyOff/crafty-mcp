@@ -5,6 +5,7 @@ returning plain JSON-serializable dicts. Endpoint map documented in
 docs/api-map.md (based on the official OpenAPI spec plus the file-manager
 endpoints which the panel exposes but does not document publicly).
 """
+
 from __future__ import annotations
 
 import base64
@@ -12,7 +13,7 @@ import hashlib
 import html
 import re
 from datetime import datetime, timezone
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from .config import Settings
@@ -99,7 +100,12 @@ class Api:
         if action not in SERVER_ACTIONS:
             raise ValidationError(f"Unknown action {action!r}; allowed: {list(SERVER_ACTIONS)}")
         result = self._transport().request("POST", f"{self._base(server_id)}/action/{action}")
-        return {"action": action, "accepted": True, "hint": "Poll server_status until the state changes.", "response": result}
+        return {
+            "action": action,
+            "accepted": True,
+            "hint": "Poll server_status until the state changes.",
+            "response": result,
+        }
 
     def send_console(self, command: str, server_id: str | None = None) -> dict:
         if not isinstance(command, str) or not command.strip():
@@ -109,8 +115,10 @@ class Api:
         if len(command) > 2048:
             raise ValidationError("Console command too long (max 2048 characters)")
         result = self._transport().request(
-            "POST", self._base(server_id) + "/stdin",
-            raw_body=command.encode("utf-8"), headers={"Content-Type": "text/plain"},
+            "POST",
+            self._base(server_id) + "/stdin",
+            raw_body=command.encode("utf-8"),
+            headers={"Content-Type": "text/plain"},
         )
         return {
             "accepted": True,
@@ -121,8 +129,14 @@ class Api:
 
     # -- logs ------------------------------------------------------------------------
 
-    def logs_tail(self, lines: int = 50, *, line_filter: str | None = None,
-                  html_unescape: bool = True, server_id: str | None = None) -> dict:
+    def logs_tail(
+        self,
+        lines: int = 50,
+        *,
+        line_filter: str | None = None,
+        html_unescape: bool = True,
+        server_id: str | None = None,
+    ) -> dict:
         if not 1 <= lines <= 5000:
             raise ValidationError("lines must be between 1 and 5000")
         pattern = None
@@ -177,8 +191,15 @@ class Api:
             raise ServerError("Panel did not return file content; the path may be a directory or binary")
         return data
 
-    def file_read(self, path: str, *, offset: int = 0, max_bytes: int | None = None,
-                  encoding: str = "text", server_id: str | None = None) -> dict:
+    def file_read(
+        self,
+        path: str,
+        *,
+        offset: int = 0,
+        max_bytes: int | None = None,
+        encoding: str = "text",
+        server_id: str | None = None,
+    ) -> dict:
         target = remote_path(path)
         limit = max_bytes or self.settings.max_read_bytes
         if not 1 <= limit <= 10 * 1024 * 1024:
@@ -204,8 +225,15 @@ class Api:
             out["content"] = chunk.decode("utf-8", "replace")
         return out
 
-    def file_write(self, path: str, *, content: str | None = None, content_b64: str | None = None,
-                   verify: bool = True, server_id: str | None = None) -> dict:
+    def file_write(
+        self,
+        path: str,
+        *,
+        content: str | None = None,
+        content_b64: str | None = None,
+        verify: bool = True,
+        server_id: str | None = None,
+    ) -> dict:
         target = remote_path(path)
         if (content is None) == (content_b64 is None):
             raise ValidationError("Provide exactly one of 'content' or 'content_b64'")
@@ -223,7 +251,7 @@ class Api:
             backup_path = backup_dir / (stamp + "-" + PurePosixPath(target).name)
             backup_path.write_text(str(old.get("content", "")), encoding="utf-8")
 
-        epoch = ((old.get("attributes") or {}).get("modified_epoch"))
+        epoch = (old.get("attributes") or {}).get("modified_epoch")
         body = {"path": target, "contents": new_text}
         if epoch is not None:
             body["modified_epoch"] = epoch  # optimistic concurrency control
@@ -248,7 +276,8 @@ class Api:
         target = remote_path(path)
         p = PurePosixPath(target)
         result = self._transport().request(
-            "PUT", self._base(server_id) + "/files/create",
+            "PUT",
+            self._base(server_id) + "/files/create",
             json_body={"parent": str(p.parent), "name": p.name, "directory": directory},
         )
         return {"created": target, "directory": directory, "response": result}
@@ -263,7 +292,8 @@ class Api:
         if PurePosixPath(source).name in names:
             raise ValidationError("Destination already exists")
         result = self._transport().request(
-            "POST", self._base(server_id) + "/files/" + operation,
+            "POST",
+            self._base(server_id) + "/files/" + operation,
             json_body={"file_system_objects": [{"source_path": source, "target_path": target}]},
         )
         return {"operation": operation, "source": source, "target_dir": target, "response": result}
@@ -277,7 +307,8 @@ class Api:
         if name in {str(e.get("name")) for e in listing["entries"]}:
             raise ValidationError("A file with the new name already exists")
         result = self._transport().request(
-            "PATCH", self._base(server_id) + "/files/create",
+            "PATCH",
+            self._base(server_id) + "/files/create",
             json_body={"path": source, "new_name": name},
         )
         return {"renamed": source, "new_name": name, "response": result}
@@ -285,7 +316,8 @@ class Api:
     def file_delete(self, path: str, server_id: str | None = None) -> dict:
         target = remote_path(path)
         result = self._transport().request(
-            "DELETE", self._base(server_id) + "/files",
+            "DELETE",
+            self._base(server_id) + "/files",
             json_body={"file_system_objects": [{"filename": target}]},
         )
         return {
@@ -294,8 +326,9 @@ class Api:
             "response": result,
         }
 
-    def file_upload(self, local_path: Path, remote_dir: str, *, overwrite: bool = False,
-                    server_id: str | None = None) -> dict:
+    def file_upload(
+        self, local_path: Path, remote_dir: str, *, overwrite: bool = False, server_id: str | None = None
+    ) -> dict:
         import uuid
 
         local = Path(local_path)
@@ -314,7 +347,8 @@ class Api:
         # Upload endpoint expects Latin-1-safe header values.
         name_header = name.encode("latin-1", "ignore").decode("latin-1") or "upload.bin"
         result = self._transport().request(
-            "POST", self._base(server_id) + "/files/upload",
+            "POST",
+            self._base(server_id) + "/files/upload",
             raw_body=payload,
             headers={
                 "Content-Type": "application/octet-stream",
@@ -329,7 +363,9 @@ class Api:
     def file_download(self, path: str, *, max_bytes: int | None = None, server_id: str | None = None) -> dict:
         target = remote_path(path)
         limit = max_bytes or self.settings.max_download_bytes
-        blob = self._transport().download(self._base(server_id) + "/files/" + quote(target, safe="") + "/download", limit)
+        blob = self._transport().download(
+            self._base(server_id) + "/files/" + quote(target, safe="") + "/download", limit
+        )
         return {
             "path": target,
             "bytes": len(blob),
@@ -344,10 +380,20 @@ class Api:
         data = result.get("data", result) if isinstance(result, dict) else result
         return {"tasks": data}
 
-    def task_create(self, *, name: str, action: str, enabled: bool = True, interval: int = 1,
-                    interval_type: str = "hours", command: str | None = None,
-                    cron_string: str | None = None, one_time: bool = False, delay: int = 0,
-                    server_id: str | None = None) -> dict:
+    def task_create(
+        self,
+        *,
+        name: str,
+        action: str,
+        enabled: bool = True,
+        interval: int = 1,
+        interval_type: str = "hours",
+        command: str | None = None,
+        cron_string: str | None = None,
+        one_time: bool = False,
+        delay: int = 0,
+        server_id: str | None = None,
+    ) -> dict:
         if not name or not isinstance(name, str) or len(name) > 200:
             raise ValidationError("Task name must be a non-empty string up to 200 chars")
         if not action or not isinstance(action, str):

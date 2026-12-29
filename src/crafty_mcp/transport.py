@@ -9,12 +9,12 @@ Security properties:
   * errors are mapped to sanitized categories (see errors.py) — no token,
     no local paths, no stack traces ever leave this module.
 """
+
 from __future__ import annotations
 
 import hashlib
 import http.client
 import json
-import socket
 import ssl
 from urllib.parse import urlsplit
 
@@ -123,7 +123,7 @@ class Transport:
             response = conn.getresponse()
             payload = response.read(max_response_bytes + 1)
             status = response.status
-        except (socket.timeout, TimeoutError) as err:
+        except TimeoutError as err:
             raise NetworkError(f"Request timed out after {self.timeout:g}s") from err
         except ssl.SSLError as err:
             raise NetworkError(f"TLS failure while contacting the panel: {err.__class__.__name__}") from err
@@ -173,7 +173,7 @@ class Transport:
                     raise NetworkError(f"File exceeds the configured download limit ({max_bytes} bytes)")
                 chunks.append(chunk)
             return b"".join(chunks)
-        except (socket.timeout, TimeoutError) as err:
+        except TimeoutError as err:
             raise NetworkError(f"Download timed out after {self.timeout:g}s") from err
         except ssl.SSLError as err:
             raise NetworkError("TLS failure during download") from err

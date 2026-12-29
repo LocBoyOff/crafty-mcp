@@ -10,6 +10,7 @@ Resolution order (later wins):
 Cross-platform on purpose: the token comes from the environment or the local
 config file. There is no platform-specific keychain requirement.
 """
+
 from __future__ import annotations
 
 import json

@@ -3,6 +3,7 @@
 Messages raised here are safe to show to an AI agent: they never contain the
 API token, local filesystem paths of the host machine, or stack traces.
 """
+
 from __future__ import annotations
 
 

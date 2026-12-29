@@ -11,6 +11,7 @@ the default server, writes ~/.crafty-mcp/config.json and (optionally)
 registers the MCP server in known MCP clients. A single machine-readable
 JSON summary is printed to stdout for the agent to parse.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -30,8 +31,8 @@ from .config import Settings, load_settings
 from .errors import CraftyError
 from .transport import split_origin
 
-
 # --------------------------------------------------------------------------- helpers
+
 
 def fetch_fingerprint(url: str, timeout: float = 25.0) -> str:
     """Compute the SHA-256 fingerprint of the panel's TLS certificate.
@@ -79,13 +80,17 @@ def select_server(servers: list, server_id: str | None, server_name: str | None)
         if len(matches) == 1:
             return matches[0], None
         if len(matches) > 1:
-            return None, {"error": f"server_name {server_name!r} matches several servers",
-                          "candidates": [{"id": e.get("server_id"), "name": e.get("server_name")} for e in matches]}
+            return None, {
+                "error": f"server_name {server_name!r} matches several servers",
+                "candidates": [{"id": e.get("server_id"), "name": e.get("server_name")} for e in matches],
+            }
         return None, {"error": f"No accessible server name contains {server_name!r}"}
     if len(entries) == 1:
         return entries[0], None
-    return None, {"error": "Several servers are accessible; specify --server-id or --server-name",
-                  "candidates": [{"id": e.get("server_id"), "name": e.get("server_name")} for e in entries]}
+    return None, {
+        "error": "Several servers are accessible; specify --server-id or --server-name",
+        "candidates": [{"id": e.get("server_id"), "name": e.get("server_name")} for e in entries],
+    }
 
 
 def launcher_command() -> tuple[list[str], dict]:
@@ -147,7 +152,9 @@ def register_claude_desktop(command: list[str], env: dict) -> str:
     elif sys.platform == "darwin":
         path = Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
     else:
-        path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "Claude" / "claude_desktop_config.json"
+        path = (
+            Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "Claude" / "claude_desktop_config.json"
+        )
     entry = {"command": command[0], "args": command[1:]}
     if env:
         entry["env"] = env
@@ -159,8 +166,12 @@ def toml_string(value: str) -> str:
 
 
 def codex_toml_block(command: list[str], env: dict) -> str:
-    lines = ["", "[mcp_servers.crafty]", f"command = {toml_string(command[0])}",
-             "args = [" + ", ".join(toml_string(a) for a in command[1:]) + "]"]
+    lines = [
+        "",
+        "[mcp_servers.crafty]",
+        f"command = {toml_string(command[0])}",
+        "args = [" + ", ".join(toml_string(a) for a in command[1:]) + "]",
+    ]
     if env:
         inner = ", ".join(f"{toml_string(k)} = {toml_string(v)}" for k, v in sorted(env.items()))
         lines.append(f"env = {{ {inner} }}")
@@ -181,8 +192,10 @@ def register_claude_code(command: list[str], env: dict) -> str:
     cli = shutil.which("claude")
     if not cli:
         joined = " ".join(command + ([] if not env else []))
-        return ("skipped: 'claude' CLI not found. Run manually: "
-                f"claude mcp add crafty --scope user {' '.join(f'--env {k}={v}' for k, v in env.items())} -- {joined}")
+        return (
+            "skipped: 'claude' CLI not found. Run manually: "
+            f"claude mcp add crafty --scope user {' '.join(f'--env {k}={v}' for k, v in env.items())} -- {joined}"
+        )
     args = [cli, "mcp", "add", "crafty", "--scope", "user"]
     args += [f"--env {k}={v}" for k, v in env.items()]
     args += ["--"] + command
@@ -205,17 +218,19 @@ REGISTERERS = {
 
 # --------------------------------------------------------------------------- command
 
+
 def cmd_setup(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="crafty-mcp setup",
         description="Validate credentials, pin the certificate, choose a default server, "
-                    "write the config file and optionally register MCP clients.",
+        "write the config file and optionally register MCP clients.",
     )
     parser.add_argument("--url", required=True, help="Panel origin, HTTPS only")
     token_group = parser.add_mutually_exclusive_group(required=True)
     token_group.add_argument("--token", help="API key on the command line (AVOID: visible in process lists)")
-    token_group.add_argument("--token-stdin", action="store_true",
-                             help="Read the API key from stdin (first line) — preferred for agents")
+    token_group.add_argument(
+        "--token-stdin", action="store_true", help="Read the API key from stdin (first line) — preferred for agents"
+    )
     parser.add_argument("--server-id", help="Default server UUID")
     parser.add_argument("--server-name", help="Pick the default server by (partial) name")
     parser.add_argument("--fingerprint", help="Require this exact TLS certificate SHA-256 fingerprint")
@@ -225,16 +240,21 @@ def cmd_setup(argv: list[str]) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Write config with dry-run mode on")
     parser.add_argument("--config", help="Config file path (default ~/.crafty-mcp/config.json)")
     parser.add_argument("--force", action="store_true", help="Overwrite an existing config file")
-    parser.add_argument("--register", default="",
-                        help="Comma list: opencode,claude-desktop,codex,claude-code,all (default: none, print instructions)")
+    parser.add_argument(
+        "--register",
+        default="",
+        help="Comma list: opencode,claude-desktop,codex,claude-code,all (default: none, print instructions)",
+    )
     parser.add_argument("--skip-probe", action="store_true", help="Skip connectivity/auth check (not recommended)")
     args = parser.parse_args(argv)
 
     warnings: list[str] = []
     if args.token:
         token = args.token.strip()
-        warnings.append("The API key was passed as a command-line argument and may be visible in process "
-                        "lists/shell history. Prefer --token-stdin for future runs.")
+        warnings.append(
+            "The API key was passed as a command-line argument and may be visible in process "
+            "lists/shell history. Prefer --token-stdin for future runs."
+        )
     else:
         token = (sys.stdin.readline() or "").strip()
     if not token:
@@ -243,8 +263,11 @@ def cmd_setup(argv: list[str]) -> int:
 
     config_path = Path(args.config).expanduser() if args.config else Path.home() / ".crafty-mcp" / "config.json"
     if config_path.exists() and not args.force:
-        print(json.dumps({"ok": False, "error": f"{config_path} already exists; pass --force to overwrite"},
-                         ensure_ascii=False))
+        print(
+            json.dumps(
+                {"ok": False, "error": f"{config_path} already exists; pass --force to overwrite"}, ensure_ascii=False
+            )
+        )
         return 1
 
     # 1) Certificate fingerprint (explicit value must match; otherwise TOFU pin).
@@ -256,12 +279,18 @@ def cmd_setup(argv: list[str]) -> int:
             print(json.dumps({"ok": False, "error": "certificate", "message": err.message}, ensure_ascii=False))
             return 1
         if args.fingerprint and fingerprint != args.fingerprint.strip().lower():
-            print(json.dumps({"ok": False, "error": "fingerprint mismatch",
-                              "expected": args.fingerprint, "actual": fingerprint}, ensure_ascii=False))
+            print(
+                json.dumps(
+                    {"ok": False, "error": "fingerprint mismatch", "expected": args.fingerprint, "actual": fingerprint},
+                    ensure_ascii=False,
+                )
+            )
             return 1
         if not args.fingerprint:
-            warnings.append("Certificate fingerprint pinned via trust-on-first-use; verify it out-of-band "
-                            "if this network is not trusted.")
+            warnings.append(
+                "Certificate fingerprint pinned via trust-on-first-use; verify it out-of-band "
+                "if this network is not trusted."
+            )
 
     # 2) Probe: auth + server list (+ default server selection).
     chosen: dict | None = None
@@ -275,8 +304,17 @@ def cmd_setup(argv: list[str]) -> int:
                 print(json.dumps({"ok": False, **problem}, ensure_ascii=False))
                 return 2 if "candidates" in problem else 1
         except CraftyError as err:
-            print(json.dumps({"ok": False, "error": err.category, "message": err.message,
-                              **({"hint": err.hint} if err.hint else {})}, ensure_ascii=False))
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error": err.category,
+                        "message": err.message,
+                        **({"hint": err.hint} if err.hint else {}),
+                    },
+                    ensure_ascii=False,
+                )
+            )
             return 1
 
     # 3) Write config.
@@ -297,8 +335,10 @@ def cmd_setup(argv: list[str]) -> int:
     if os.name == "posix":
         os.chmod(config_path, 0o600)
     else:
-        warnings.append("On Windows the config stores the API key in plaintext, protected only by your "
-                        "user account. Do not share this file.")
+        warnings.append(
+            "On Windows the config stores the API key in plaintext, protected only by your "
+            "user account. Do not share this file."
+        )
 
     # 4) Register MCP clients.
     command, env = launcher_command()

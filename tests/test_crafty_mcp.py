@@ -1,4 +1,5 @@
 """Offline tests for crafty-mcp. Run: python -m unittest discover -s tests -v"""
+
 from __future__ import annotations
 
 import json
@@ -13,7 +14,7 @@ if str(SRC) not in sys.path:
 
 from crafty_mcp.api import Api, remote_path  # noqa: E402
 from crafty_mcp.config import Settings, load_settings  # noqa: E402
-from crafty_mcp.errors import PolicyError, ValidationError  # noqa: E402
+from crafty_mcp.errors import ValidationError  # noqa: E402
 from crafty_mcp.guardrails import Guardrails, classify_console  # noqa: E402
 from crafty_mcp.mcp_server import CraftyMcp  # noqa: E402
 
@@ -53,8 +54,13 @@ TEST_SERVER_ID = "cafebabedeadbeef0000000000000000"
 
 def make_server(**overrides):
     tmp = tempfile.mkdtemp()
-    defaults = dict(url="https://panel.invalid", server_id=TEST_SERVER_ID, token="t" * 16,
-                    allow_write=True, audit_log=Path(tmp) / "audit.log")
+    defaults = dict(
+        url="https://panel.invalid",
+        server_id=TEST_SERVER_ID,
+        token="t" * 16,
+        allow_write=True,
+        audit_log=Path(tmp) / "audit.log",
+    )
     defaults.update(overrides)
     settings = Settings(**defaults)
     fake = FakeTransport()
@@ -63,8 +69,9 @@ def make_server(**overrides):
 
 
 def call(mcp, tool, arguments=None, msg_id=1):
-    resp = mcp.handle_message({"jsonrpc": "2.0", "id": msg_id, "method": "tools/call",
-                               "params": {"name": tool, "arguments": arguments or {}}})
+    resp = mcp.handle_message(
+        {"jsonrpc": "2.0", "id": msg_id, "method": "tools/call", "params": {"name": tool, "arguments": arguments or {}}}
+    )
     return resp["result"]
 
 
@@ -72,11 +79,13 @@ class ProtocolTests(unittest.TestCase):
     def test_initialize_negotiation(self):
         mcp, _, _ = make_server()
         for version in ("2025-06-18", "2024-11-05"):
-            resp = mcp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                                       "params": {"protocolVersion": version}})
+            resp = mcp.handle_message(
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": version}}
+            )
             self.assertEqual(resp["result"]["protocolVersion"], version)
-        resp = mcp.handle_message({"jsonrpc": "2.0", "id": 2, "method": "initialize",
-                                   "params": {"protocolVersion": "1996-01-01"}})
+        resp = mcp.handle_message(
+            {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "1996-01-01"}}
+        )
         self.assertEqual(resp["result"]["protocolVersion"], "2025-06-18")
 
     def test_unknown_method_and_notification(self):
@@ -195,16 +204,21 @@ class ApiUnitTests(unittest.TestCase):
             t._check_path("/api/v2/x\r\nInjection: 1")
 
     def test_origin_validation(self):
+        from crafty_mcp.errors import ConfigError
         from crafty_mcp.transport import split_origin
 
-        with self.assertRaises(Exception):
+        with self.assertRaises(ConfigError):
             split_origin("http://panel.example.com")
-        with self.assertRaises(Exception):
+        with self.assertRaises(ConfigError):
             split_origin("https://user:pass@panel.example.com")
 
     def test_config_env_override(self):
-        env = {"CRAFTY_URL": "https://env.example.com/", "CRAFTY_TOKEN": "envtoken",
-               "CRAFTY_MCP_READONLY": "1", "CRAFTY_MCP_ALLOW_WRITE": "true"}
+        env = {
+            "CRAFTY_URL": "https://env.example.com/",
+            "CRAFTY_TOKEN": "envtoken",
+            "CRAFTY_MCP_READONLY": "1",
+            "CRAFTY_MCP_ALLOW_WRITE": "true",
+        }
         missing = Path(tempfile.mkdtemp()) / "nope.json"
         settings = load_settings(env=env, config_path=missing)
         self.assertEqual(settings.url, "https://env.example.com")
@@ -216,6 +230,20 @@ class ApiUnitTests(unittest.TestCase):
         result = call(mcp, "file_download", {"path": "plugins/x.jar"})
         self.assertFalse(result["isError"])
         self.assertEqual(result["structuredContent"]["result"]["bytes"], 8)
+
+    def test_file_upload_posts_raw_bytes(self):
+        import tempfile
+        from pathlib import Path as P
+
+        mcp, fake, _ = make_server()
+        with tempfile.TemporaryDirectory() as tmp:
+            local = P(tmp) / "plugin.txt"
+            local.write_bytes(b"data")
+            result = mcp.api.file_upload(local, ".", overwrite=False)
+        uploads = [c for c in fake.calls if c[1].endswith("/files/upload")]
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0][3], b"data")  # raw_body
+        self.assertEqual(result["bytes"], 4)
 
 
 if __name__ == "__main__":

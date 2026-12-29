@@ -9,6 +9,7 @@ Tiers:
 Every write/danger call appends one JSONL line to the audit log, including
 calls that were denied or executed in dry-run mode.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -16,7 +17,6 @@ import json
 import re
 import sys
 from datetime import datetime, timezone
-from pathlib import Path
 
 from .errors import PolicyError
 
@@ -49,8 +49,9 @@ def classify_console(command: str, denylist: list[re.Pattern]) -> str | None:
 
 
 class Guardrails:
-    def __init__(self, settings, readonly: bool | None = None, allow_write: bool | None = None,
-                 dry_run: bool | None = None):
+    def __init__(
+        self, settings, readonly: bool | None = None, allow_write: bool | None = None, dry_run: bool | None = None
+    ):
         self.settings = settings
         self.readonly = settings.readonly if readonly is None else readonly
         self.allow_write = settings.allow_write if allow_write is None else allow_write
@@ -70,8 +71,7 @@ class Guardrails:
             return
         if self.readonly:
             raise PolicyError(
-                f"'{tool}' is disabled: the server runs in read-only mode "
-                "(CRAFTY_MCP_READONLY=1 or config 'readonly')."
+                f"'{tool}' is disabled: the server runs in read-only mode (CRAFTY_MCP_READONLY=1 or config 'readonly')."
             )
         confirmed = bool(args.get("confirm"))
         if tier == "write":
@@ -83,8 +83,7 @@ class Guardrails:
         elif tier == "danger":
             if not self.allow_write:
                 raise PolicyError(
-                    f"'{tool}' is a dangerous operation. Start the server with "
-                    "CRAFTY_MCP_ALLOW_WRITE=1 to enable it."
+                    f"'{tool}' is a dangerous operation. Start the server with CRAFTY_MCP_ALLOW_WRITE=1 to enable it."
                 )
             if not confirmed:
                 raise PolicyError(f"'{tool}' requires confirm=true.")

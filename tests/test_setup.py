@@ -1,4 +1,5 @@
 """Offline tests for the agent-oriented setup flow helpers."""
+
 from __future__ import annotations
 
 import json
@@ -12,11 +13,11 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from crafty_mcp.setup_cmd import (  # noqa: E402
+    _merge_json,
     codex_toml_block,
     launcher_command,
     select_server,
     toml_string,
-    _merge_json,
 )
 
 SERVERS = [
